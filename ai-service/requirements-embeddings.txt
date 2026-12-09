@@ -1,0 +1,4 @@
+-r requirements.txt
+torch>=2.3
+open_clip_torch>=2.26
+transformers>=5.0   # Apache-2.0 – Florence-2 photo descriptions (weights: MIT)

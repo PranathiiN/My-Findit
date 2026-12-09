@@ -1,0 +1,32 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# environment / secrets
+.env
+.env.*
+!.env.example
+
+# local PostgreSQL data (embedded server) and legacy SQLite files
+backend/.pgdata/
+*.db
+*.db-journal
+
+# uploaded files (item images & private claim evidence) – back these up with the database
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/uploads-test/
+backend/uploads-e2e/
+
+# tests
+playwright-report/
+test-results/
+
+# optional AI service
+ai-service/.venv/
+ai-service/models/*
+!ai-service/models/.gitkeep
+__pycache__/
+/backups/

@@ -1,0 +1,377 @@
+// FindIt – Office Lost & Found Management Portal
+// PostgreSQL schema (local PostgreSQL only – no hosted database).
+//
+// Design note: LostItem and FoundItem (PRD §9) are stored in one `ItemReport` table with a
+// `type` discriminator. Both share ~95% of their fields, and the "All Items" browse view
+// requires a single, correctly sorted and paginated query across both kinds.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  EMPLOYEE
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum ReportType {
+  LOST
+  FOUND
+}
+
+/// Lost:  OPEN -> RESOLVED | CLOSED | WITHDRAWN -> ARCHIVED
+/// Found: OPEN -> UNDER_REVIEW (active claim) -> AWAITING_HANDOVER (claim approved) -> RETURNED -> ARCHIVED
+///        OPEN -> CLOSED | WITHDRAWN -> ARCHIVED
+/// "Potential match" is a computed indicator (active ItemMatch rows), not a lifecycle status.
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  AWAITING_HANDOVER
+  RETURNED
+  RESOLVED
+  CLOSED
+  WITHDRAWN
+  ARCHIVED
+}
+
+enum MatchStatus {
+  SUGGESTED
+  VIEWED
+  DISMISSED
+  CONFIRMED
+}
+
+enum ClaimStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  COMPLETED
+  WITHDRAWN
+}
+
+enum FileKind {
+  ITEM_IMAGE
+  CLAIM_EVIDENCE
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+model User {
+  id                  String               @id @default(uuid()) @db.Uuid
+  email               String               @unique
+  passwordHash        String
+  displayName         String
+  department          String?
+  phone               String?
+  role                Role                 @default(EMPLOYEE)
+  isActive            Boolean              @default(true)
+  notifyMatches       Boolean              @default(true)
+  notifyClaims        Boolean              @default(true)
+  lastLoginAt         DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  reports             ItemReport[]         @relation("ReportCreator")
+  claims              Claim[]              @relation("Claimant")
+  reviewedClaims      Claim[]              @relation("ClaimReviewer")
+  claimNotes          ClaimNote[]
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]           @relation("AuditActor")
+  recoveriesReceived  RecoveryRecord[]     @relation("RecoveryRecipient")
+  recoveriesVerified  RecoveryRecord[]     @relation("RecoveryVerifier")
+  uploadedFiles       FileAsset[]          @relation("FileUploader")
+  dismissedMatches    ItemMatch[]          @relation("MatchReviewer")
+
+  @@index([role, isActive])
+  @@index([displayName])
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Category {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String       @unique
+  description String?
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  reports     ItemReport[]
+}
+
+model Location {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @unique
+  building  String?
+  floor     String?
+  isActive  Boolean      @default(true)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  reports   ItemReport[]
+}
+
+model ItemReport {
+  id               String          @id @default(uuid()) @db.Uuid
+  /// Human-friendly sequential reference, displayed as L-000123 / F-000123.
+  refNo            Int             @unique @default(autoincrement())
+  type             ReportType
+  creatorId        String          @db.Uuid
+  categoryId       String          @db.Uuid
+  locationId       String          @db.Uuid
+  name             String
+  description      String
+  brand            String?
+  color            String?
+  identifyingMarks String?
+  /// Found reports only ("Additional information").
+  additionalInfo   String?
+  /// Date last seen (LOST) or date found (FOUND).
+  eventDate        DateTime        @db.Date
+  /// "HH:MM" (24h, office timezone) – approximate.
+  approximateTime  String?
+  status           ReportStatus    @default(OPEN)
+  isFlagged        Boolean         @default(false)
+  flagReason       String?
+  /// Admin-only internal note – never returned to employees.
+  internalNote     String?
+  /// Hash of the fields used by the matching engine; used to detect material changes.
+  matchFingerprint String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  creator          User            @relation("ReportCreator", fields: [creatorId], references: [id])
+  category         Category        @relation(fields: [categoryId], references: [id])
+  location         Location        @relation(fields: [locationId], references: [id])
+  images           FileAsset[]     @relation("ReportImages")
+  lostMatches      ItemMatch[]     @relation("MatchLost")
+  foundMatches     ItemMatch[]     @relation("MatchFound")
+  claims           Claim[]         @relation("ClaimFoundItem")
+  linkedClaims     Claim[]         @relation("ClaimLostItem")
+  recovery         RecoveryRecord? @relation("RecoveryFound")
+  linkedRecoveries RecoveryRecord[] @relation("RecoveryLost")
+  matchJobs        MatchJob[]
+
+  @@index([type, status, createdAt])
+  @@index([creatorId, type, status])
+  @@index([categoryId, eventDate])
+  @@index([locationId, eventDate])
+  @@index([eventDate])
+}
+
+model FileAsset {
+  id             String          @id @default(uuid()) @db.Uuid
+  kind           FileKind
+  reportId       String?         @db.Uuid
+  claimId        String?         @db.Uuid
+  uploaderId     String          @db.Uuid
+  storageName    String          @unique
+  originalName   String
+  mimeType       String
+  sizeBytes      Int
+  sha256         String
+  /// 64-bit perceptual hash (hex) – item images only, used by optional image similarity.
+  perceptualHash String?
+  createdAt      DateTime        @default(now())
+  report         ItemReport?     @relation("ReportImages", fields: [reportId], references: [id], onDelete: Cascade)
+  claim          Claim?          @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  uploader       User            @relation("FileUploader", fields: [uploaderId], references: [id])
+  embedding      ImageEmbedding?
+
+  @@index([reportId])
+  @@index([claimId])
+}
+
+/// Optional local AI image embedding (CLIP-compatible). Only populated when AI_ENABLED=true.
+model ImageEmbedding {
+  id        String    @id @default(uuid()) @db.Uuid
+  fileId    String    @unique @db.Uuid
+  model     String
+  vector    Float[]
+  /// sha256 of the source image – embeddings are not regenerated for unchanged images.
+  sourceSha String
+  createdAt DateTime  @default(now())
+  file      FileAsset @relation(fields: [fileId], references: [id], onDelete: Cascade)
+}
+
+model ItemMatch {
+  id             String      @id @default(uuid()) @db.Uuid
+  lostReportId   String      @db.Uuid
+  foundReportId  String      @db.Uuid
+  /// Similarity indicator 0–100. NOT a probability of ownership.
+  score          Int
+  /// JSON array of { signal, label, weight, score }.
+  signals        Json        @default("[]")
+  reasons        String[]
+  differences    String[]
+  status         MatchStatus @default(SUGGESTED)
+  scoringVersion String
+  /// Combined fingerprint of both reports when scored; a change resets a dismissal.
+  fingerprint    String
+  reviewedById   String?     @db.Uuid
+  reviewedAt     DateTime?
+  reviewNote     String?
+  calculatedAt   DateTime    @default(now())
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  lostReport     ItemReport  @relation("MatchLost", fields: [lostReportId], references: [id], onDelete: Cascade)
+  foundReport    ItemReport  @relation("MatchFound", fields: [foundReportId], references: [id], onDelete: Cascade)
+  reviewedBy     User?       @relation("MatchReviewer", fields: [reviewedById], references: [id])
+
+  @@unique([lostReportId, foundReportId])
+  @@index([status, score])
+  @@index([foundReportId])
+}
+
+model MatchJob {
+  id        String      @id @default(uuid()) @db.Uuid
+  reportId  String      @db.Uuid
+  status    JobStatus   @default(PENDING)
+  attempts  Int         @default(0)
+  lastError String?
+  runAfter  DateTime    @default(now())
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  report    ItemReport  @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAfter])
+}
+
+model Claim {
+  id             String          @id @default(uuid()) @db.Uuid
+  refNo          Int             @unique @default(autoincrement())
+  foundReportId  String          @db.Uuid
+  /// Optional link to the claimant's own lost report.
+  lostReportId   String?         @db.Uuid
+  claimantId     String          @db.Uuid
+  explanation    String
+  supportingInfo String?
+  status         ClaimStatus     @default(PENDING)
+  reviewerId     String?         @db.Uuid
+  decisionReason String?
+  decidedAt      DateTime?
+  reviewStartedAt DateTime?
+  withdrawnAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  foundReport    ItemReport      @relation("ClaimFoundItem", fields: [foundReportId], references: [id])
+  lostReport     ItemReport?     @relation("ClaimLostItem", fields: [lostReportId], references: [id])
+  claimant       User            @relation("Claimant", fields: [claimantId], references: [id])
+  reviewer       User?           @relation("ClaimReviewer", fields: [reviewerId], references: [id])
+  evidence       FileAsset[]
+  notes          ClaimNote[]
+  recovery       RecoveryRecord?
+
+  @@index([foundReportId, status])
+  @@index([claimantId, status])
+  @@index([status, createdAt])
+}
+
+/// Reviewer notes on a claim. `visibleToClaimant` notes are "permitted reviewer feedback".
+model ClaimNote {
+  id                String   @id @default(uuid()) @db.Uuid
+  claimId           String   @db.Uuid
+  authorId          String   @db.Uuid
+  body              String
+  visibleToClaimant Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  claim             Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  author            User     @relation(fields: [authorId], references: [id])
+
+  @@index([claimId, createdAt])
+}
+
+model Notification {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  type       String
+  title      String
+  message    String
+  entityType String?
+  entityId   String?
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+model RecoveryRecord {
+  id            String      @id @default(uuid()) @db.Uuid
+  refNo         Int         @unique @default(autoincrement())
+  foundReportId String      @unique @db.Uuid
+  claimId       String      @unique @db.Uuid
+  lostReportId  String?     @db.Uuid
+  recipientId   String      @db.Uuid
+  /// Name of the person physically collecting the item (if different, e.g. a delegate).
+  recipientName String
+  verifierId    String      @db.Uuid
+  handedOverAt  DateTime
+  notes         String?
+  createdAt     DateTime    @default(now())
+  foundReport   ItemReport  @relation("RecoveryFound", fields: [foundReportId], references: [id])
+  lostReport    ItemReport? @relation("RecoveryLost", fields: [lostReportId], references: [id])
+  claim         Claim       @relation(fields: [claimId], references: [id])
+  recipient     User        @relation("RecoveryRecipient", fields: [recipientId], references: [id])
+  verifier      User        @relation("RecoveryVerifier", fields: [verifierId], references: [id])
+
+  @@index([handedOverAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String
+  targetType String
+  targetId   String?
+  outcome    String   @default("SUCCESS")
+  before     Json?
+  after      Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([targetType, targetId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+}
+
+/// Runtime-editable application configuration (matching weights, thresholds, visibility policy).
+model AppConfig {
+  key         String   @id
+  value       Json
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt
+}

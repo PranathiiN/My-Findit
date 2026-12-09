@@ -1,0 +1,11 @@
+# FindIt optional local AI image-similarity service.
+# Core (always required to run the service):
+fastapi>=0.115
+uvicorn>=0.30
+pillow>=10.4
+numpy>=1.26
+# Embeddings (optional – without these the service runs in "no model" mode and FindIt
+# falls back to perceptual hashing + rule-based matching):
+#   torch            BSD-3-Clause
+#   open_clip_torch  MIT  (model weights: see README – e.g. OpenAI ViT-B-32 weights, MIT)
+# Install with:  pip install -r requirements-embeddings.txt

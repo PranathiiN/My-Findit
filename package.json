@@ -1,0 +1,29 @@
+{
+  "name": "findit",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "db": "npm run db -w backend",
+    "dev": "concurrently -k -n db,api,web -c gray,green,blue \"npm run db -w backend\" \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "ai": "node ai-service/start.mjs",
+    "dev:app":"concurrently -n api,web -c green,blue \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w backend && npm run build -w frontend",
+    "typecheck": "npm run typecheck -w backend && npx tsc -p frontend/tsconfig.json --noEmit",
+    "test": "npm run test -w backend && npm run test -w frontend",
+    "test:e2e": "playwright test",
+    "setup": "npm run prisma:deploy -w backend && npm run prisma:seed -w backend",
+    "prisma:generate": "npm run prisma:generate -w backend",
+    "prisma:migrate": "npm run prisma:migrate -w backend",
+    "prisma:seed": "npm run prisma:seed -w backend",
+    "prisma:studio": "npm run prisma:studio -w backend",
+    "backup": "npm run backup -w backend",
+    "restore": "npm run restore -w backend --"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.0",
+    "concurrently": "^9.0.0"
+  }
+}
