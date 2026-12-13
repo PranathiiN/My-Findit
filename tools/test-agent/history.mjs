@@ -35,7 +35,7 @@ function render(runs) {
       <td><span class="pill ${r.verdict === "PASS" ? "pass" : "fail"}">${esc(r.verdict)}</span></td>
       <td class="num">${t.passed ?? 0}</td><td class="num ${t.failed ? "bad" : ""}">${t.failed ?? 0}</td><td class="num">${t["not run"] ?? 0}</td><td class="num">${t.total ?? 0}</td>
       <td class="num nowrap">${fmtMs(r.durationMs ?? 0)}</td>
-      <td><a href="${esc(r.report)}">Open report</a></td>
+      <td class="nowrap"><a href="${esc(r.report)}">Open report</a> · <a href="${esc(r.report.replace(/report\.html$/, "report.csv"))}" download>CSV</a> · <a href="${esc(r.report.replace(/report\.html$/, "report.md"))}" download>MD</a></td>
     </tr>`;
   }).join("");
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

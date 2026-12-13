@@ -60,11 +60,26 @@ function markdown(r) {
   return L.join("\n");
 }
 
+// ------------------------------------------------------------------ CSV (opens in Excel)
+function csv(r) {
+  const q = (v) => {
+    const s = String(v ?? "");
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ["ID", "Area", "Layer", "Suite", "Test case", "Status", "Duration (ms)", "File", "Line", "Note", "Error"];
+  const lines = r.cases.map((c) => [c.id, c.area, c.layer, c.suite, c.title, STATUS_LABEL[c.status] ?? c.status, c.durationMs ?? "", c.file, c.line ?? "", c.note ?? "", (c.error ?? "").split(/\r?\n/)[0]].map(q).join(","));
+  // BOM so Excel reads UTF-8 (arrows, en dashes) correctly; CRLF line endings for Excel on Windows.
+  return "\ufeff" + [header.join(","), ...lines].join("\r\n") + "\r\n";
+}
+
 // ------------------------------------------------------------------ HTML
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 const pill = (status, extra = "") => `<span class="pill ${status.replace(" ", "-")}">${esc(STATUS_LABEL[status] ?? status)}${extra}</span>`;
 
-function html(r) {
+/** Data embedded for the Download buttons; "<" escaped so the JSON can't close the <script> tag. */
+const embed = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
+
+function html(r, downloads) {
   const areas = byArea(r.cases);
   const failed = r.cases.filter((c) => c.status === "failed");
   const t = r.totals;
@@ -110,6 +125,20 @@ function html(r) {
   .toolbar input,.toolbar select{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px}
   .toolbar input{flex:1;min-width:200px}.count{color:var(--muted);font-size:12px}
   .fail-card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--fail);border-radius:8px;padding:10px 14px;margin-bottom:10px}
+  .downloads{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0 0}
+  .downloads .label{color:var(--muted);font-size:13px;margin-right:2px}
+  .downloads button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:8px;padding:5px 12px;cursor:pointer;font:inherit;font-size:13px}
+  .downloads button:hover{border-color:var(--accent);color:var(--accent)}
+  @media print{
+    :root{--bg:#fff;--card:#fff;--text:#000;--muted:#444;--line:#ccc}
+    body{background:#fff;font-size:11px}main{max-width:none;padding:0}
+    .downloads,.toolbar,a[href$="index.html"]{display:none!important}
+    #cases tbody tr{display:table-row!important}
+    tr,.fail-card,.stat{break-inside:avoid}
+    pre{max-height:none;overflow:visible}
+    details summary{display:none}
+    h2{break-after:avoid}
+  }
 </style></head><body><main>
   <h1>FindIt test report</h1>
   ${r.commit ? `<div class="meta" style="margin-bottom:6px">Commit <span class="mono">${esc(r.commit.short)}</span> on <span class="mono">${esc(r.commit.branch)}</span> – ${esc(r.commit.subject)} <span class="sub">(${esc(r.commit.author)})</span> · <a href="../index.html">All runs</a></div>` : `<div class="meta" style="margin-bottom:6px"><a href="../index.html">All runs</a></div>`}
@@ -118,6 +147,12 @@ function html(r) {
     ${stat("Test cases", t.total)}${stat("Passed", t.passed ?? 0, "ok")}${stat("Failed", t.failed ?? 0, (t.failed ?? 0) ? "bad" : "")}${stat("Skipped", t.skipped ?? 0)}${stat("Not run", t["not run"] ?? 0)}${stat("Pass rate", `${pct}%`)}
   </div>
   <div class="bar" title="${pct}% passed"><div style="width:${pct}%"></div></div>
+  <div class="downloads"><span class="label">Download</span>
+    <button type="button" data-dl="pdf" title="Opens the print dialog – choose 'Save as PDF'">PDF</button>
+    <button type="button" data-dl="csv" title="Every test case, one per row – opens in Excel">Excel (CSV)</button>
+    <button type="button" data-dl="md">Markdown</button>
+    <button type="button" data-dl="json">JSON</button>
+  </div>
 
   <h2>Preflight checks</h2>
   <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody>
@@ -150,12 +185,41 @@ function html(r) {
   function apply(){const s=q.value.trim().toLowerCase();let n=0;for(const r of rows){const ok=(f==='all'||r.dataset.status===f)&&(!area.value||r.dataset.area===area.value)&&(!s||r.dataset.text.includes(s));r.style.display=ok?'':'none';if(ok)n++}count.textContent=n+' of '+rows.length+' shown'}
   document.querySelectorAll('.toolbar button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.toolbar button').forEach(x=>x.classList.remove('on'));b.classList.add('on');f=b.dataset.f;apply()});
   q.oninput=apply;area.onchange=apply;apply();
+</script>
+<script type="application/json" id="dl-csv">${embed(downloads.csv)}</script>
+<script type="application/json" id="dl-md">${embed(downloads.md)}</script>
+<script type="application/json" id="dl-json">${embed(JSON.stringify(r, null, 2))}</script>
+<script>
+  const base='findit-test-report-'+${embed(fileStem(r))};
+  const data=(id)=>JSON.parse(document.getElementById(id).textContent);
+  function save(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  // For PDF: print everything – all rows (ignoring filters) and every error message expanded.
+  let opened=[];
+  addEventListener('beforeprint',()=>{opened=[...document.querySelectorAll('details:not([open])')];opened.forEach(d=>d.open=true)});
+  addEventListener('afterprint',()=>{opened.forEach(d=>d.open=false);opened=[]});
+  document.querySelectorAll('.downloads button').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.dl;
+    if(k==='pdf')return window.print();
+    if(k==='csv')return save(data('dl-csv'),base+'.csv','text/csv;charset=utf-8');
+    if(k==='md')return save(data('dl-md'),base+'.md','text/markdown;charset=utf-8');
+    if(k==='json')return save(data('dl-json'),base+'.json','application/json');
+  });
 </script></body></html>`;
 }
 
+/** "2026-12-14_0051_f6e5402" – used for downloaded file names. */
+function fileStem(r) {
+  const d = new Date(r.generatedAt);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${r.commit ? `_${r.commit.short}` : ""}`;
+}
+
 export function writeReports(outDir, result) {
-  const files = { md: path.join(outDir, "report.md"), html: path.join(outDir, "report.html") };
-  writeFileSync(files.md, markdown(result));
-  writeFileSync(files.html, html(result));
+  const files = { md: path.join(outDir, "report.md"), html: path.join(outDir, "report.html"), csv: path.join(outDir, "report.csv") };
+  const md = markdown(result);
+  const table = csv(result);
+  writeFileSync(files.md, md);
+  writeFileSync(files.csv, table);
+  writeFileSync(files.html, html(result, { md, csv: table }));
   return files;
 }

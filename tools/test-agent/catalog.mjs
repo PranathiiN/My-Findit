@@ -53,6 +53,13 @@ export function scanFile(file) {
 }
 const unescape = (s) => s.replace(/\\(["'`\\])/g, "$1");
 
+/** Titles written as template literals (`gives up after ${MAX} attempts`) match their run-time form ("gives up after 5 attempts"). */
+function titleMatcher(title) {
+  if (!title.includes("${")) return (t) => t === title;
+  const re = new RegExp(`^${title.split(/\$\{[^}]*\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+?")}$`);
+  return (t) => re.test(t);
+}
+
 export function buildCatalog(root, raw, stages) {
   const rel = (f) => path.relative(root, f).split(path.sep).join("/");
   const stageInfo = Object.fromEntries(stages.map((s) => [s.id, s]));
@@ -78,7 +85,8 @@ export function buildCatalog(root, raw, stages) {
       const area = areaFor(src.stage, name);
       const pool = byFile.get(fileRel) ?? [];
       for (const s of scanFile(file)) {
-        const hit = pool.find((r) => !r.used && r.title === s.title) ;
+        const same = titleMatcher(s.title);
+        const hit = pool.find((r) => !r.used && same(r.title));
         if (hit) hit.used = true;
         cases.push({
           area: area.name, areaCode: area.code, layer: src.layer(name), file: fileRel, line: s.line,

@@ -147,7 +147,7 @@ writeFileSync(path.join(outDir, "results.json"), JSON.stringify(result, null, 2)
 const files = writeReports(outDir, result);
 mkdirSync(path.join(root, "test-reports"), { recursive: true });
 // latest-report.* live one folder up from the run folder, so fix the "All runs" and log links for them.
-for (const f of ["report.html", "report.md"]) {
+for (const f of ["report.html", "report.md", "report.csv"]) {
   const rel = path.relative(path.join(root, "test-reports"), outDir).split(path.sep).join("/");
   const body = readFileSync(path.join(outDir, f), "utf8").replaceAll('href="../index.html"', 'href="index.html"').replace(/href="([\w.-]+\.log)"/g, `href="${rel}/$1"`);
   writeFileSync(path.join(root, "test-reports", `latest-${f}`), body);
@@ -158,6 +158,7 @@ log(color(1, "\nResult"));
 log(`  ${ok ? color(32, "PASS") : color(31, "FAIL")}  ${totals.total} test cases – ${["passed", "failed", "skipped", "not run"].filter((k) => totals[k]).map((k) => `${totals[k]} ${k}`).join(", ")}`);
 log(`  Report: ${path.relative(root, files.html)}`);
 log(`          ${path.relative(root, files.md)}`);
+log(`          ${path.relative(root, files.csv)}  (Excel)`);
 log(`  History: ${path.relative(root, historyPage)}\n`);
 if (args.open) openInBrowser(files.html);
 process.exit(ok ? 0 : 1);
