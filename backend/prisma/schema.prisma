@@ -68,6 +68,13 @@ enum JobStatus {
   FAILED
 }
 
+enum EmailStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+}
+
 model User {
   id                  String               @id @default(uuid()) @db.Uuid
   email               String               @unique
@@ -79,6 +86,8 @@ model User {
   isActive            Boolean              @default(true)
   notifyMatches       Boolean              @default(true)
   notifyClaims        Boolean              @default(true)
+  /// Also deliver the enabled alerts by email (only when the server has email configured).
+  emailNotifications  Boolean              @default(true)
   lastLoginAt         DateTime?
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -94,6 +103,7 @@ model User {
   recoveriesVerified  RecoveryRecord[]     @relation("RecoveryVerifier")
   uploadedFiles       FileAsset[]          @relation("FileUploader")
   dismissedMatches    ItemMatch[]          @relation("MatchReviewer")
+  emails              EmailOutbox[]
 
   @@index([role, isActive])
   @@index([displayName])
@@ -374,4 +384,30 @@ model AppConfig {
   value       Json
   updatedById String?  @db.Uuid
   updatedAt   DateTime @updatedAt
+}
+
+/// Outgoing email (outbox pattern). A row is written when the event happens and a background worker sends it
+/// with retries, so a slow or unavailable mail server never slows down or breaks the request that caused it.
+model EmailOutbox {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String?     @db.Uuid
+  toEmail   String
+  /// Template id, e.g. "match-found".
+  template  String
+  /// One email per event, e.g. "match-found:<matchId>" – re-running matching never sends twice.
+  dedupeKey String      @unique
+  subject   String
+  textBody  String
+  htmlBody  String
+  status    EmailStatus @default(PENDING)
+  attempts  Int         @default(0)
+  lastError String?
+  runAfter  DateTime    @default(now())
+  sentAt    DateTime?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, runAfter])
+  @@index([userId, createdAt])
 }

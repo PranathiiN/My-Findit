@@ -3,11 +3,12 @@ import type { Prisma, Role } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { HttpError } from "../utils/http-error.js";
 import { paginate, paged } from "../utils/http.js";
+import { isAdminRole } from "../utils/roles.js";
 import { audit, diff, pick } from "./audit.service.js";
 
 type Viewer = { id: string; role: Role | string; sessionId?: string };
 
-const publicFields = { id: true, email: true, displayName: true, department: true, phone: true, role: true, isActive: true, notifyMatches: true, notifyClaims: true, lastLoginAt: true, createdAt: true, updatedAt: true } satisfies Prisma.UserSelect;
+const publicFields = { id: true, email: true, displayName: true, department: true, phone: true, role: true, isActive: true, notifyMatches: true, notifyClaims: true, emailNotifications: true, lastLoginAt: true, createdAt: true, updatedAt: true } satisfies Prisma.UserSelect;
 
 // ---------------------------------------------------------------- profile (self-service)
 
@@ -23,7 +24,7 @@ export async function updateProfile(userId: string, input: { displayName?: strin
   return after;
 }
 
-export async function updatePreferences(userId: string, input: { notifyMatches?: boolean; notifyClaims?: boolean }) {
+export async function updatePreferences(userId: string, input: { notifyMatches?: boolean; notifyClaims?: boolean; emailNotifications?: boolean }) {
   return prisma.user.update({ where: { id: userId }, data: input, select: publicFields });
 }
 
@@ -71,7 +72,7 @@ export async function getUser(id: string) {
   return { ...user, stats: { lostReports: lost, foundReports: found, claims: Object.fromEntries(claims.map((c) => [c.status, c._count._all])), activeSessions }, history };
 }
 
-const isElevated = (role: Role) => role === "ADMIN" || role === "SUPER_ADMIN";
+const isElevated = (role: Role) => isAdminRole(role);
 
 async function assertNotLastSuperAdmin(userId: string) {
   const target = await prisma.user.findUniqueOrThrow({ where: { id: userId } });

@@ -27,7 +27,7 @@ export const updateProfileSchema = z.object({
   phone: z.preprocess((v) => (v === "" ? null : v), z.string().trim().regex(/^[+\d][\d\s\-()]{5,24}$/, "Enter a valid phone number").nullable().optional()),
 });
 
-export const preferencesSchema = z.object({ notifyMatches: z.boolean().optional(), notifyClaims: z.boolean().optional() });
+export const preferencesSchema = z.object({ notifyMatches: z.boolean().optional(), notifyClaims: z.boolean().optional(), emailNotifications: z.boolean().optional() });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Current password is required").max(128),

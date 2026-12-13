@@ -171,11 +171,13 @@ export function AccountSettingsPage() {
       <PageHeader title="Settings" subtitle="Configure your preferences and account security" />
       <section className="card-pad">
         <h2 className="section-title">Notification preferences</h2>
-        <p className="mb-2 text-sm text-ink-muted">In-app notifications only in this release. Decisions on your own claims and returned items are always delivered.</p>
+        <p className="mb-2 text-sm text-ink-muted">Alerts always appear in FindIt. Turn on email to also get them in your inbox. Decisions on your own claims and returned items are always delivered.</p>
         <div className="divide-y divide-slate-100">
           <Toggle id="pref-match" label="Potential match alerts" description="Tell me when a found item looks similar to something I lost." checked={!!u.notifyMatches} disabled={prefs.isPending} onChange={(v) => prefs.mutate({ notifyMatches: v })} />
           <Toggle id="pref-claims" label="Claims on items I found" description="Tell me when someone claims an item I reported as found." checked={!!u.notifyClaims} disabled={prefs.isPending} onChange={(v) => prefs.mutate({ notifyClaims: v })} />
-          <Toggle id="pref-email" label="Email notifications" description="Not available yet – planned future integration." checked={false} disabled onChange={() => undefined} />
+          <Toggle id="pref-email" label="Email notifications"
+            description={u.emailDelivery ? "Also email me these alerts – for example when an item I reported lost may have been found." : "Email isn't set up on this server yet. Ask your administrator to turn it on."}
+            checked={!!u.emailDelivery && !!u.emailNotifications} disabled={!u.emailDelivery || prefs.isPending} onChange={(v) => prefs.mutate({ emailNotifications: v })} />
         </div>
       </section>
       <form onSubmit={onPassword} className="card-pad space-y-4" noValidate>

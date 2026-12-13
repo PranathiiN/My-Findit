@@ -3,6 +3,8 @@ import type { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { HttpError } from "../utils/http-error.js";
 import { claimRef, paginate, paged, recoveryRef, reportRef } from "../utils/http.js";
+import { isAdminRole } from "../utils/roles.js";
+import { officeDateRange } from "../utils/dates.js";
 import { audit } from "./audit.service.js";
 import { notify, NotificationType } from "./notification.service.js";
 import { ACTIVE_CLAIM_STATUSES, lockReport } from "./claim.service.js";
@@ -97,8 +99,9 @@ export async function getRecovery(id: string) {
 export async function listRecoveries(q: z.infer<typeof listRecoveriesQuery>) {
   const and: Prisma.RecoveryRecordWhereInput[] = [];
   if (q.q) and.push({ OR: [{ foundReport: { name: { contains: q.q, mode: "insensitive" } } }, { recipientName: { contains: q.q, mode: "insensitive" } }, { recipient: { displayName: { contains: q.q, mode: "insensitive" } } }] });
-  if (q.dateFrom) and.push({ handedOverAt: { gte: new Date(`${q.dateFrom}T00:00:00Z`) } });
-  if (q.dateTo) and.push({ handedOverAt: { lte: new Date(`${q.dateTo}T23:59:59Z`) } });
+  // Dates are office-local calendar days (OFFICE_TIMEZONE), not UTC days.
+  const handedOverAt = officeDateRange(q.dateFrom, q.dateTo);
+  if (handedOverAt) and.push({ handedOverAt });
   const where = { AND: and };
   const [rows, total] = await prisma.$transaction([
     prisma.recoveryRecord.findMany({ where, include: recoveryInclude, orderBy: { handedOverAt: "desc" }, ...paginate(q.page, q.pageSize) }),
@@ -130,7 +133,7 @@ export async function listAwaitingHandover() {
 export async function getRecoveryForViewer(viewer: Viewer, id: string) {
   const r = await prisma.recoveryRecord.findUnique({ where: { id }, include: recoveryInclude });
   if (!r) throw new HttpError(404, "NOT_FOUND", "Recovery record not found");
-  const admin = viewer.role !== "EMPLOYEE";
+  const admin = isAdminRole(viewer.role);
   if (!admin && r.recipientId !== viewer.id && r.foundReport.creatorId !== viewer.id) throw new HttpError(404, "NOT_FOUND", "Recovery record not found");
   const s = serialize(r);
   return admin ? s : { ...s, verifier: { id: s.verifier.id, displayName: s.verifier.displayName }, recipient: { id: s.recipient.id, displayName: s.recipient.displayName }, notes: r.recipientId === viewer.id ? s.notes : null };

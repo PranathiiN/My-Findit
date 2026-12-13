@@ -6,7 +6,10 @@
 - Categories and locations are placeholders until the organisation supplies the real lists (OQ-06).
 
 ## Functional limitations
-- **No email / Teams / SMS delivery** (FR-NOTIF-07). Password-reset tokens are shown on screen outside production;
+- **Email covers potential-match alerts only so far** ("your lost item may have been found"); claim decisions,
+  password reset and registration verification are not emailed yet. No Teams / SMS delivery (FR-NOTIF-07).
+  Failed emails are retried and then marked `FAILED` in `EmailOutbox`, but there is no admin screen for them yet.
+  Password-reset tokens are shown on screen outside production;
   production has no self-service reset until a delivery channel is approved. Admins can still help users
   (e.g. revoke sessions, edit profile); an admin-initiated password reset is a candidate enhancement.
 - No SSO / identity-provider integration (out of scope, OQ-03).
@@ -33,6 +36,11 @@
 - Embeddings are stored as `float[]` and compared in Node; fine for thousands of images. Consider `pgvector` at larger volumes.
 
 ## Technical
+- **Registration reveals whether an email is already registered** (`409 EMAIL_ALREADY_REGISTERED`). This cannot be
+  closed without an out-of-band channel: the fix is email verification at sign-up ("we've sent you a link"), planned
+  with the email-notifications feature. Mitigations today: per-IP rate limit on `/register` and `ALLOWED_EMAIL_DOMAINS`.
+- The per-account login lockout is kept in memory: it resets when the API restarts and is per process
+  (fine for the documented single-process deployment; move it to the database if the API is ever scaled out).
 - Matching runs in-process (DB-backed queue, SKIP LOCKED). A separate worker process is a simple future split.
 - The embedded PostgreSQL is ideal for local and demo use. For a shared internal server, use a managed local
   PostgreSQL service with `pg_dump` backups (docs/operations.md).

@@ -19,7 +19,7 @@ export function AdminUsersPage() {
   const [params, setParams] = useSearchParams();
   const [keyword, setKeyword] = useState(params.get("q") ?? "");
   const f = { q: params.get("q") ?? "", role: params.get("role") ?? "", status: params.get("status") ?? "", page: Number(params.get("page") ?? 1) };
-  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k)); if (!("page" in patch)) n.delete("page"); setParams(n); };
+  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); } if (!("page" in patch)) n.delete("page"); setParams(n); };
   const q = useQuery({ queryKey: ["admin", "users", f], queryFn: () => api<Paged<UserRow>>(`/admin/users${toQuery({ ...f, pageSize: 15 })}`), placeholderData: keepPreviousData });
   return (
     <div>
@@ -208,7 +208,7 @@ export function AdminAuditPage() {
   const [keyword, setKeyword] = useState(params.get("q") ?? "");
   const [detail, setDetail] = useState<AuditEntry | null>(null);
   const f = { q: params.get("q") ?? "", action: params.get("action") ?? "", targetType: params.get("targetType") ?? "", outcome: params.get("outcome") ?? "", dateFrom: params.get("dateFrom") ?? "", dateTo: params.get("dateTo") ?? "", page: Number(params.get("page") ?? 1) };
-  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k)); if (!("page" in patch)) n.delete("page"); setParams(n); };
+  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); } if (!("page" in patch)) n.delete("page"); setParams(n); };
   const q = useQuery({ queryKey: ["admin", "audit", f], queryFn: () => api<Paged<AuditEntry, { actions: string[] }>>(`/admin/audit-logs${toQuery({ ...f, pageSize: 25 })}`), placeholderData: keepPreviousData });
   return (
     <div>

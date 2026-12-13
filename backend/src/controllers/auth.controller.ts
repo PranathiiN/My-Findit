@@ -21,7 +21,8 @@ export async function me(req: Request, res: Response) {
   res.json({ data: { user: profile } });
 }
 export async function logout(req: Request, res: Response) {
-  await authService.logout(req.auth?.sessionId);
+  const token = req.cookies?.[env.SESSION_COOKIE_NAME];
+  if (typeof token === "string" && token) await authService.logoutToken(token);
   res.clearCookie(env.SESSION_COOKIE_NAME, cookieOptions());
   res.status(204).send();
 }
@@ -42,7 +43,8 @@ export async function resetPassword(req: Request, res: Response) {
 
 // Profile & account settings
 export async function getProfile(req: Request, res: Response) {
-  res.json({ data: await userService.getProfile(req.auth!.user.id) });
+  // emailDelivery: whether this server sends email at all (the Settings toggle explains when it doesn't).
+  res.json({ data: { ...(await userService.getProfile(req.auth!.user.id)), emailDelivery: env.EMAIL_ENABLED } });
 }
 export async function updateProfile(req: Request, res: Response) {
   res.json({ data: await userService.updateProfile(req.auth!.user.id, updateProfileSchema.parse(req.body), req.ip) });

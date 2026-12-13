@@ -16,7 +16,8 @@ authRouter.post("/login", limiter(20), validateBody(loginSchema), asyncHandler(c
 authRouter.post("/forgot-password", limiter(5), validateBody(forgotPasswordSchema), asyncHandler(controller.forgotPassword));
 authRouter.post("/reset-password", limiter(10), validateBody(resetPasswordSchema), asyncHandler(controller.resetPassword));
 authRouter.get("/me", requireAuth, asyncHandler(controller.me));
-authRouter.post("/logout", requireAuth, asyncHandler(controller.logout));
+// No requireAuth: an expired or revoked session must still be able to clear its cookie.
+authRouter.post("/logout", asyncHandler(controller.logout));
 authRouter.post("/logout-all", requireAuth, asyncHandler(controller.logoutAll));
 
 export const profileRouter = Router();

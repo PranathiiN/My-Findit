@@ -5,10 +5,12 @@ import { env } from "../../config/env.js";
 import { HttpError } from "../../utils/http-error.js";
 import { logger } from "../../utils/logger.js";
 import { paginate, paged, reportRef } from "../../utils/http.js";
+import { isAdminRole } from "../../utils/roles.js";
 import { getSettings } from "../config.service.js";
 import { embedText, embedTexts, ensureEmbeddings } from "../ai.service.js";
 import { audit } from "../audit.service.js";
 import { notify, NotificationType } from "../notification.service.js";
+import { queueMatchFoundEmail } from "../email/email.service.js";
 import { clipPrompt, DISTRACTOR_PROMPTS, distractorPrompt, scoreMatch, SCORING_VERSION, type MatchInput } from "./engine.js";
 
 type Tx = Prisma.TransactionClient | typeof prisma;
@@ -64,9 +66,13 @@ export function startMatchWorker() {
   timer.unref();
   logger.info("Match worker started", { intervalMs: env.MATCH_WORKER_INTERVAL_MS });
 }
-export function stopMatchWorker() {
+/** Stop scheduling new ticks and wait (up to `timeoutMs`) for a batch that is already running to finish. */
+export async function stopMatchWorker(timeoutMs = 10_000) {
   if (timer) clearInterval(timer);
   timer = null;
+  const deadline = Date.now() + timeoutMs;
+  while (running && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  return !running;
 }
 function kickWorker() {
   if (!timer) return; // in tests the worker is driven explicitly via processPendingJobs()
@@ -81,6 +87,7 @@ async function tick() {
   running = true;
   try {
     do {
+      if (!timer) break; // stopping: don't start another batch
       kicked = false;
       await processPendingJobs(25);
     } while (kicked);
@@ -91,14 +98,34 @@ async function tick() {
   }
 }
 
+/** A RUNNING job not touched for this long is assumed abandoned (the process crashed or was restarted mid-job). */
+export const STALE_JOB_MS = 10 * 60_000;
+const MAX_JOB_ATTEMPTS = 3;
+
+/**
+ * Put abandoned RUNNING jobs back in the queue, or mark them FAILED once they have used all their attempts.
+ * Without this a job interrupted by a crash or restart stays RUNNING forever and its report is never rescored.
+ */
+export async function reclaimStaleJobs(staleMs = STALE_JOB_MS) {
+  const stale = { status: "RUNNING" as const, updatedAt: { lt: new Date(Date.now() - staleMs) } };
+  const failed = await prisma.matchJob.updateMany({ where: { ...stale, attempts: { gte: MAX_JOB_ATTEMPTS } }, data: { status: "FAILED", lastError: "Abandoned while running (the API stopped mid-job)" } });
+  const retried = await prisma.matchJob.updateMany({ where: stale, data: { status: "PENDING", runAfter: new Date() } });
+  if (failed.count || retried.count) logger.warn("Reclaimed abandoned matching jobs", { retried: retried.count, failed: failed.count });
+  return { retried: retried.count, failed: failed.count };
+}
+
 /** Claim and process queued jobs. Uses SKIP LOCKED so multiple workers never process the same job. */
 export async function processPendingJobs(limit = 25) {
+  await reclaimStaleJobs();
   let processed = 0;
   for (let i = 0; i < limit; i++) {
+    // Timestamps are stored as UTC in TIMESTAMP (no time zone) columns, so the database clock must be read as
+    // UTC too: a bare now() is converted with the server's TimeZone setting (e.g. Asia/Kolkata), which shifted
+    // these values by hours on machines whose PostgreSQL isn't set to UTC.
     const rows = await prisma.$queryRaw<{ id: string; reportId: string; attempts: number }[]>`
-      UPDATE "MatchJob" SET status = 'RUNNING'::"JobStatus", attempts = attempts + 1, "updatedAt" = now()
+      UPDATE "MatchJob" SET status = 'RUNNING'::"JobStatus", attempts = attempts + 1, "updatedAt" = (now() AT TIME ZONE 'UTC')
       WHERE id = (
-        SELECT id FROM "MatchJob" WHERE status = 'PENDING'::"JobStatus" AND "runAfter" <= now()
+        SELECT id FROM "MatchJob" WHERE status = 'PENDING'::"JobStatus" AND "runAfter" <= (now() AT TIME ZONE 'UTC')
         ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED
       )
       RETURNING id, "reportId", attempts`;
@@ -108,7 +135,7 @@ export async function processPendingJobs(limit = 25) {
       await runMatchingForReport(job.reportId);
       await prisma.matchJob.delete({ where: { id: job.id } });
     } catch (error) {
-      const failed = job.attempts >= 3;
+      const failed = job.attempts >= MAX_JOB_ATTEMPTS;
       await prisma.matchJob.update({
         where: { id: job.id },
         data: { status: failed ? "FAILED" : "PENDING", lastError: String((error as Error).message).slice(0, 500), runAfter: new Date(Date.now() + 30_000) },
@@ -203,6 +230,8 @@ export async function runMatchingForReport(reportId: string) {
             entityType: "MATCH",
             entityId: createdRow.id,
           });
+          // "Your lost item may have been found" email (no-op unless email is enabled and the owner wants it).
+          await queueMatchFoundEmail({ matchId: createdRow.id, score: result.score, lost: { ...lost, creator: createdRow.lostReport.creator }, found });
         }
       } else {
         // OQ-11: a dismissal holds until either report's matching fields change.
@@ -259,7 +288,7 @@ function summarizeReport(r: MatchRow["lostReport"], hideMarks: boolean) {
 
 export async function serializeMatch(m: MatchRow, viewer: { id: string; role: string }) {
   const settings = await getSettings();
-  const isAdmin = viewer.role !== "EMPLOYEE";
+  const isAdmin = isAdminRole(viewer.role);
   const hideFoundMarks = settings.privacy.hideFoundIdentifyingMarks && !isAdmin && m.foundReport.creatorId !== viewer.id;
   return {
     id: m.id, score: m.score, status: m.status, reasons: m.reasons, differences: m.differences, signals: m.signals,
@@ -308,7 +337,7 @@ export async function listMatchesAdmin(viewer: { id: string; role: string }, q: 
 export async function getMatch(viewer: { id: string; role: string }, id: string) {
   const m = await prisma.itemMatch.findUnique({ where: { id }, include: matchInclude });
   if (!m) throw new HttpError(404, "NOT_FOUND", "Match not found");
-  const isAdmin = viewer.role !== "EMPLOYEE";
+  const isAdmin = isAdminRole(viewer.role);
   if (!isAdmin && m.lostReport.creatorId !== viewer.id && m.foundReport.creatorId !== viewer.id) throw new HttpError(404, "NOT_FOUND", "Match not found");
   if (!isAdmin && m.status === "SUGGESTED" && m.lostReport.creatorId === viewer.id) {
     await prisma.itemMatch.update({ where: { id }, data: { status: "VIEWED" } });
@@ -317,18 +346,37 @@ export async function getMatch(viewer: { id: string; role: string }, id: string)
   return serializeMatch(m, viewer);
 }
 
+/** Statuses each review action may start from. */
+const REVIEW_FROM: Record<"DISMISS" | "RESTORE" | "CONFIRM", MatchStatus[]> = {
+  DISMISS: ["SUGGESTED", "VIEWED", "CONFIRMED"],
+  CONFIRM: ["SUGGESTED", "VIEWED", "DISMISSED"],
+  RESTORE: ["DISMISSED"],
+};
+
 /** FR-MATCH-06: dismiss / restore / confirm-for-review a suggestion. */
 export async function reviewMatch(viewer: { id: string; role: string }, id: string, action: "DISMISS" | "RESTORE" | "CONFIRM", note?: string, ip?: string) {
   const m = await prisma.itemMatch.findUnique({ where: { id }, include: { lostReport: true, foundReport: true } });
   if (!m) throw new HttpError(404, "NOT_FOUND", "Match not found");
-  const isAdmin = viewer.role !== "EMPLOYEE";
+  const isAdmin = isAdminRole(viewer.role);
   const isLostOwner = m.lostReport.creatorId === viewer.id;
   if (!isAdmin && !isLostOwner) throw new HttpError(403, "FORBIDDEN", "Only the lost-report owner or an administrator can review this match");
   const status: MatchStatus = action === "DISMISS" ? "DISMISSED" : action === "CONFIRM" ? "CONFIRMED" : "SUGGESTED";
+  // Repeating DISMISS or CONFIRM is a no-op (double clicks, retries). RESTORE is only valid from DISMISSED, so a
+  // match that is already SUGGESTED/VIEWED falls through to the transition check below and gets a 409.
+  if (m.status === status && action !== "RESTORE") return m;
+  if (!REVIEW_FROM[action].includes(m.status)) {
+    throw new HttpError(409, "INVALID_TRANSITION", `A ${m.status.toLowerCase()} match cannot be ${action === "RESTORE" ? "restored" : action === "CONFIRM" ? "confirmed" : "dismissed"}`);
+  }
+  // Dismissing is always allowed; confirming or restoring only makes sense while both reports are still active.
+  if (action !== "DISMISS" && (!MATCHABLE.LOST.includes(m.lostReport.status) || !MATCHABLE.FOUND.includes(m.foundReport.status))) {
+    throw new HttpError(409, "MATCH_INACTIVE", "One of these reports is no longer active, so this match can't be changed");
+  }
   const updated = await prisma.$transaction(async (tx) => {
-    const u = await tx.itemMatch.update({ where: { id }, data: { status, reviewedById: viewer.id, reviewedAt: new Date(), reviewNote: note ?? null } });
+    // Conditional update: a concurrent review that already moved the match makes this one a clean 409.
+    const r = await tx.itemMatch.updateMany({ where: { id, status: { in: REVIEW_FROM[action] } }, data: { status, reviewedById: viewer.id, reviewedAt: new Date(), reviewNote: note ?? null } });
+    if (r.count === 0) throw new HttpError(409, "INVALID_TRANSITION", "This match was changed by someone else. Refresh and try again.");
     await audit({ actorId: viewer.id, action: `MATCH_${action}`, targetType: "ItemMatch", targetId: id, before: { status: m.status }, after: { status, note }, ipAddress: ip }, tx);
-    return u;
+    return tx.itemMatch.findUniqueOrThrow({ where: { id } });
   });
   return updated;
 }

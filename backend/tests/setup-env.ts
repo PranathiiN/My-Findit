@@ -9,3 +9,5 @@ process.env.MATCH_WORKER_ENABLED = "false";
 process.env.AI_ENABLED = "false";
 process.env.UPLOAD_DIR = "./uploads-test";
 process.env.MATCH_THRESHOLD = "55";
+process.env.EMAIL_ENABLED = "false"; // email tests switch it on explicitly
+process.env.EMAIL_TRANSPORT = "memory";

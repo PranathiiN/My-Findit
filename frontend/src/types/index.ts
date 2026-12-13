@@ -6,7 +6,7 @@ export type MatchStatus = "SUGGESTED" | "VIEWED" | "DISMISSED" | "CONFIRMED";
 
 export type User = {
   id: string; email: string; displayName: string; role: Role; isActive: boolean;
-  department?: string | null; phone?: string | null; notifyMatches?: boolean; notifyClaims?: boolean; lastLoginAt?: string | null; createdAt?: string;
+  department?: string | null; phone?: string | null; notifyMatches?: boolean; notifyClaims?: boolean; emailNotifications?: boolean; /** Server has email delivery configured (profile only). */ emailDelivery?: boolean; lastLoginAt?: string | null; createdAt?: string;
 };
 
 export type PageMeta = { page: number; pageSize: number; total: number; totalPages: number };

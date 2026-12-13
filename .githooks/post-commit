@@ -1,0 +1,6 @@
+#!/bin/sh
+# FindIt: run the test agent after every commit, in the background (the commit itself is never delayed).
+# Skip once:      FINDIT_SKIP_TESTS=1 git commit ...
+# Skip E2E:       FINDIT_HOOK_E2E=0   (set in your shell or system environment)
+# Turn off:       git config --unset core.hooksPath
+node tools/test-agent/on-commit.mjs || true

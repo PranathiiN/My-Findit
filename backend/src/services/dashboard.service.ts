@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
 import { claimRef, reportRef } from "../utils/http.js";
+import { isAdminRole } from "../utils/roles.js";
 import { getAiStatus } from "./ai.service.js";
 import { ACTIVE_MATCH, MATCHABLE } from "./matching/match.service.js";
 
@@ -107,7 +108,7 @@ export async function adminDashboard() {
     users: {
       total: users.reduce((s, u) => s + u._count._all, 0),
       active: users.filter((u) => u.isActive).reduce((s, u) => s + u._count._all, 0),
-      admins: users.filter((u) => u.role !== "EMPLOYEE").reduce((s, u) => s + u._count._all, 0),
+      admins: users.filter((u) => isAdminRole(u.role)).reduce((s, u) => s + u._count._all, 0),
     },
     recentActivity: recentAudit.map((a) => ({ id: a.id, action: a.action, targetType: a.targetType, targetId: a.targetId, createdAt: a.createdAt, actor: a.actor, outcome: a.outcome })),
     pendingQueue: queue.map((c) => ({ id: c.id, ref: claimRef(c.refNo), status: c.status, createdAt: c.createdAt, claimant: c.claimant, foundReport: { id: c.foundReport.id, ref: reportRef("FOUND", c.foundReport.refNo), name: c.foundReport.name } })),

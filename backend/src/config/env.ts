@@ -25,6 +25,24 @@ const schema = z.object({
   MATCH_WORKER_INTERVAL_MS: z.coerce.number().int().min(250).default(3000),
   MATCH_WORKER_ENABLED: bool.default(true),
   RATE_LIMIT_ENABLED: bool.default(true),
+  /** Per-account login lockout (always on; independent of the per-IP rate limit). */
+  LOGIN_MAX_FAILURES: z.coerce.number().int().min(3).max(50).default(5),
+  LOGIN_FAILURE_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  /** Email notifications (off by default). See README → "Email notifications". */
+  EMAIL_ENABLED: bool.default(false),
+  /** smtp = send through SMTP_HOST · log = write a one-line summary to the log instead (no mail server needed) · memory = tests. */
+  EMAIL_TRANSPORT: z.enum(["smtp", "log", "memory"]).default("smtp"),
+  SMTP_HOST: z.string().default("localhost"),
+  /** 1025 = Mailpit / MailHog for local testing; typically 587 (STARTTLS) or 465 (SMTP_SECURE=true) for a real server. */
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_SECURE: bool.default(false),
+  SMTP_USER: z.string().default(""),
+  SMTP_PASSWORD: z.string().default(""),
+  EMAIL_FROM: z.string().min(3).default("FindIt Lost & Found <findit@localhost>"),
+  /** Base URL used for links in emails; defaults to FRONTEND_ORIGIN. */
+  APP_BASE_URL: z.string().url().optional(),
+  EMAIL_WORKER_INTERVAL_MS: z.coerce.number().int().min(250).default(5000),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -33,4 +51,7 @@ if (!parsed.success) {
   throw new Error("Invalid environment configuration");
 }
 export const env = parsed.data;
+if (env.NODE_ENV === "production" && env.EMAIL_ENABLED && env.EMAIL_TRANSPORT === "memory") {
+  throw new Error("EMAIL_TRANSPORT=memory is for tests only");
+}
 export const allowedEmailDomains = env.ALLOWED_EMAIL_DOMAINS.split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);

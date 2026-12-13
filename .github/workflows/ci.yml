@@ -1,0 +1,76 @@
+# Runs lint + the full test agent (typecheck, backend API tests, frontend tests, Playwright E2E)
+# against a real PostgreSQL 17, and publishes the test report as an artifact and job summary.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: findit
+          POSTGRES_PASSWORD: findit_local_dev
+          POSTGRES_DB: findit
+        # Same port as the embedded dev database, so backend/.env.example and e2e/e2e.config.ts work unchanged.
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U findit"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure environment
+        run: |
+          cp backend/.env.example backend/.env
+          cp frontend/.env.example frontend/.env
+          PGPASSWORD=findit_local_dev psql -h localhost -p 5433 -U findit -d findit -c 'CREATE DATABASE findit_test'
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run test agent
+        run: npm run test:agent -- --e2e --out=test-reports/ci
+
+      - name: Publish summary
+        if: always()
+        run: '[ -f test-reports/ci/report.md ] && cat test-reports/ci/report.md >> "$GITHUB_STEP_SUMMARY" || true'
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: |
+            test-reports/ci
+            playwright-report
+          retention-days: 14

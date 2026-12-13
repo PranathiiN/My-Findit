@@ -3,16 +3,20 @@ import type { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { HttpError } from "../utils/http-error.js";
 import { paginate, paged, reportRef } from "../utils/http.js";
+import { isAdminRole } from "../utils/roles.js";
 import { audit, diff, pick } from "./audit.service.js";
 import { getSettings } from "./config.service.js";
 import { env } from "../config/env.js";
 import { notify, NotificationType } from "./notification.service.js";
 import { deleteStoredFile, removeStored, storeUploads } from "./storage.service.js";
 import { ACTIVE_MATCH, enqueueMatching, MATCHABLE, reportFingerprint } from "./matching/match.service.js";
+import { lockReport } from "./claim.service.js";
 import type { adminUpdateReportSchema, createReportSchema, listReportsQuery, updateReportSchema } from "../validators/report.validators.js";
 
 type Viewer = { id: string; role: string };
-const isAdmin = (v: Viewer) => v.role === "ADMIN" || v.role === "SUPER_ADMIN";
+type Tx = Prisma.TransactionClient;
+type ReportWithImages = Prisma.ItemReportGetPayload<{ include: { images: true } }>;
+const isAdmin = (v: Viewer) => isAdminRole(v.role);
 
 /** Statuses that other employees may browse (own reports are always visible to their creator). */
 export const EMPLOYEE_VISIBLE: ReportStatus[] = ["OPEN", "UNDER_REVIEW", "AWAITING_HANDOVER", "RETURNED", "RESOLVED"];
@@ -114,8 +118,8 @@ export async function createReport(user: Viewer, type: ReportType, input: z.infe
   }
 }
 
-async function activeClaimCount(reportId: string) {
-  return prisma.claim.count({ where: { foundReportId: reportId, status: { in: [...ACTIVE_CLAIM] } } });
+async function activeClaimCount(reportId: string, db: Tx | typeof prisma = prisma) {
+  return db.claim.count({ where: { foundReportId: reportId, status: { in: [...ACTIVE_CLAIM] } } });
 }
 
 export async function updateReport(user: Viewer, id: string, input: z.infer<typeof updateReportSchema>, files: Express.Multer.File[] | undefined, ip?: string) {
@@ -124,25 +128,35 @@ export async function updateReport(user: Viewer, id: string, input: z.infer<type
   if (existing.creatorId !== user.id) throw new HttpError(403, "FORBIDDEN", "You can only edit your own reports");
   if (existing.status !== "OPEN") throw new HttpError(409, "NOT_EDITABLE", "This report can no longer be edited in its current status");
   if (existing.type === "FOUND" && (await activeClaimCount(id)) > 0) throw new HttpError(409, "LOCKED_BY_CLAIM", "This report has an active claim and is locked for editing");
-  const row = await applyReportUpdate(user, existing, input, files, ip, "REPORT_UPDATED");
+  const row = await applyReportUpdate(user, existing, input, files, ip, "REPORT_UPDATED", async (fresh, tx) => {
+    // Re-check under the row lock: a claim or status change may have committed since the pre-check above.
+    if (fresh.status !== "OPEN") throw new HttpError(409, "NOT_EDITABLE", "This report can no longer be edited in its current status");
+    if (fresh.type === "FOUND" && (await activeClaimCount(fresh.id, tx)) > 0) throw new HttpError(409, "LOCKED_BY_CLAIM", "This report has an active claim and is locked for editing");
+  });
   return serializeReport(row, user);
 }
 
+/**
+ * Shared edit path for owners and admins. Cheap validation runs first (before files are written), then the
+ * report row is locked and everything is re-checked against the fresh row, so a concurrent claim, status
+ * change or edit cannot slip in between the check and the write (same pattern as the claims workflow).
+ */
 async function applyReportUpdate(
   actor: Viewer,
-  existing: Prisma.ItemReportGetPayload<{ include: { images: true } }>,
+  existing: ReportWithImages,
   input: z.infer<typeof updateReportSchema> & { internalNote?: string | null },
   files: Express.Multer.File[] | undefined,
   ip: string | undefined,
   action: string,
+  guard?: (fresh: ReportWithImages, tx: Tx) => Promise<void>,
 ) {
   assertDate(input.eventDate);
   await assertCatalog(input.categoryId, input.locationId, existing);
   const removeIds = new Set(input.removeImageIds ?? []);
-  const toRemove = existing.images.filter((i) => removeIds.has(i.id));
-  if (toRemove.length !== removeIds.size) throw new HttpError(400, "VALIDATION_ERROR", "Request validation failed", { removeImageIds: ["Unknown image"] });
-  const remaining = existing.images.length - toRemove.length;
-  if (remaining + (files?.length ?? 0) > env.MAX_ITEM_IMAGES) throw new HttpError(400, "TOO_MANY_FILES", `A report can have at most ${env.MAX_ITEM_IMAGES} images`);
+  const unknownImage = () => new HttpError(400, "VALIDATION_ERROR", "Request validation failed", { removeImageIds: ["Unknown image"] });
+  const tooMany = () => new HttpError(400, "TOO_MANY_FILES", `A report can have at most ${env.MAX_ITEM_IMAGES} images`);
+  if (existing.images.filter((i) => removeIds.has(i.id)).length !== removeIds.size) throw unknownImage();
+  if (existing.images.length - removeIds.size + (files?.length ?? 0) > env.MAX_ITEM_IMAGES) throw tooMany();
 
   const stored = await storeUploads(files, "ITEM_IMAGE");
   try {
@@ -153,14 +167,22 @@ async function applyReportUpdate(
     if (input.eventDate) data.eventDate = parseDate(input.eventDate);
     if (input.internalNote !== undefined) data.internalNote = input.internalNote;
 
-    const keptShas = existing.images.filter((i) => !removeIds.has(i.id)).map((i) => i.sha256);
-    const merged = { ...existing, ...(data as object) } as typeof existing;
-    const fingerprint = reportFingerprint({ ...merged, imageShas: [...keptShas, ...stored.map((s) => s.sha256)] });
-    const material = fingerprint !== existing.matchFingerprint;
+    const removed = await prisma.$transaction(async (tx) => {
+      await lockReport(tx, existing.id);
+      const fresh = await tx.itemReport.findUnique({ where: { id: existing.id }, include: { images: { where: { kind: "ITEM_IMAGE" } } } });
+      if (!fresh) throw new HttpError(404, "NOT_FOUND", "Report not found");
+      if (guard) await guard(fresh, tx);
+      const toRemove = fresh.images.filter((i) => removeIds.has(i.id));
+      if (toRemove.length !== removeIds.size) throw unknownImage();
+      if (fresh.images.length - toRemove.length + stored.length > env.MAX_ITEM_IMAGES) throw tooMany();
 
-    await prisma.$transaction(async (tx) => {
+      const keptShas = fresh.images.filter((i) => !removeIds.has(i.id)).map((i) => i.sha256);
+      const merged = { ...fresh, ...(data as object) } as typeof fresh;
+      const fingerprint = reportFingerprint({ ...merged, imageShas: [...keptShas, ...stored.map((s) => s.sha256)] });
+      const material = fingerprint !== fresh.matchFingerprint;
+
       const updated = await tx.itemReport.update({
-        where: { id: existing.id },
+        where: { id: fresh.id },
         data: {
           ...data,
           matchFingerprint: fingerprint,
@@ -171,13 +193,14 @@ async function applyReportUpdate(
         },
       });
       const keys = [...fields, "additionalInfo", "eventDate", "internalNote"] as const;
-      const d = diff(pick(existing, [...keys]) as Record<string, unknown>, pick(updated, [...keys]) as Record<string, unknown>);
+      const d = diff(pick(fresh, [...keys]) as Record<string, unknown>, pick(updated, [...keys]) as Record<string, unknown>);
       if (toRemove.length) d.after.imagesRemoved = toRemove.length;
       if (stored.length) d.after.imagesAdded = stored.length;
-      await audit({ actorId: actor.id, action, targetType: "ItemReport", targetId: existing.id, before: d.before, after: d.after, ipAddress: ip }, tx);
-      if (material) await enqueueMatching(existing.id, tx); // FR-MATCH-01 / FR-MATCH-05: refresh on material change
+      await audit({ actorId: actor.id, action, targetType: "ItemReport", targetId: fresh.id, before: d.before, after: d.after, ipAddress: ip }, tx);
+      if (material) await enqueueMatching(fresh.id, tx); // FR-MATCH-01 / FR-MATCH-05: refresh on material change
+      return toRemove;
     });
-    await Promise.all(toRemove.map((i) => deleteStoredFile("ITEM_IMAGE", i.storageName)));
+    await Promise.all(removed.map((i) => deleteStoredFile("ITEM_IMAGE", i.storageName)));
     return loadDetail(existing.id);
   } catch (error) {
     await removeStored(stored);
@@ -186,12 +209,14 @@ async function applyReportUpdate(
 }
 
 export async function withdrawReport(user: Viewer, id: string, reason: string | undefined, ip?: string) {
-  const existing = await prisma.itemReport.findUnique({ where: { id } });
-  if (!existing) throw new HttpError(404, "NOT_FOUND", "Report not found");
-  if (existing.creatorId !== user.id) throw new HttpError(403, "FORBIDDEN", "You can only withdraw your own reports");
-  if (existing.status !== "OPEN") throw new HttpError(409, "NOT_WITHDRAWABLE", "Only open reports can be withdrawn");
-  if (existing.type === "FOUND" && (await activeClaimCount(id)) > 0) throw new HttpError(409, "LOCKED_BY_CLAIM", "This report has an active claim and cannot be withdrawn");
   await prisma.$transaction(async (tx) => {
+    // Lock first so a concurrent claim cannot be submitted between the checks and the status change.
+    await lockReport(tx, id);
+    const existing = await tx.itemReport.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(404, "NOT_FOUND", "Report not found");
+    if (existing.creatorId !== user.id) throw new HttpError(403, "FORBIDDEN", "You can only withdraw your own reports");
+    if (existing.status !== "OPEN") throw new HttpError(409, "NOT_WITHDRAWABLE", "Only open reports can be withdrawn");
+    if (existing.type === "FOUND" && (await activeClaimCount(id, tx)) > 0) throw new HttpError(409, "LOCKED_BY_CLAIM", "This report has an active claim and cannot be withdrawn");
     await tx.itemReport.update({ where: { id }, data: { status: "WITHDRAWN" } });
     await audit({ actorId: user.id, action: "REPORT_WITHDRAWN", targetType: "ItemReport", targetId: id, before: { status: existing.status }, after: { status: "WITHDRAWN", reason }, ipAddress: ip }, tx);
     await enqueueMatching(id, tx); // clears unreviewed suggestions
@@ -339,13 +364,14 @@ export async function adminUpdateReport(admin: Viewer, id: string, input: z.infe
 }
 
 export async function adminChangeStatus(admin: Viewer, id: string, status: ReportStatus, reason: string, ip?: string) {
-  const r = await prisma.itemReport.findUnique({ where: { id } });
-  if (!r) throw new HttpError(404, "NOT_FOUND", "Report not found");
-  if (!allowedTransitions(r.type, r.status).includes(status)) {
-    throw new HttpError(409, "INVALID_TRANSITION", `A ${r.type.toLowerCase()} report cannot move from ${r.status} to ${status}`);
-  }
-  if (r.type === "FOUND" && (await activeClaimCount(id)) > 0) throw new HttpError(409, "LOCKED_BY_CLAIM", "Resolve the active claims on this item first");
   await prisma.$transaction(async (tx) => {
+    await lockReport(tx, id);
+    const r = await tx.itemReport.findUnique({ where: { id } });
+    if (!r) throw new HttpError(404, "NOT_FOUND", "Report not found");
+    if (!allowedTransitions(r.type, r.status).includes(status)) {
+      throw new HttpError(409, "INVALID_TRANSITION", `A ${r.type.toLowerCase()} report cannot move from ${r.status} to ${status}`);
+    }
+    if (r.type === "FOUND" && (await activeClaimCount(id, tx)) > 0) throw new HttpError(409, "LOCKED_BY_CLAIM", "Resolve the active claims on this item first");
     await tx.itemReport.update({ where: { id }, data: { status } });
     await audit({ actorId: admin.id, action: "REPORT_STATUS_CHANGED", targetType: "ItemReport", targetId: id, before: { status: r.status }, after: { status, reason }, ipAddress: ip }, tx);
     if (r.creatorId !== admin.id) {

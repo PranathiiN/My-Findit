@@ -32,4 +32,4 @@ export const requireRole = (...roles: Role[]) => (req: Request, _res: Response, 
 export const requireAdmin = requireRole("ADMIN", "SUPER_ADMIN");
 export const requireSuperAdmin = requireRole("SUPER_ADMIN");
 
-export const isAdminRole = (role: Role | string) => role === "ADMIN" || role === "SUPER_ADMIN";
+export { isAdminRole } from "../utils/roles.js";

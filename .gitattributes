@@ -1,0 +1,2 @@
+# Git hooks are run by sh (Git Bash on Windows): keep LF line endings.
+.githooks/* text eol=lf

@@ -1,6 +1,9 @@
 {
   "name": "findit",
   "private": true,
+  "engines": {
+    "node": ">=20.19"
+  },
   "workspaces": [
     "frontend",
     "backend"
@@ -9,21 +12,36 @@
     "db": "npm run db -w backend",
     "dev": "concurrently -k -n db,api,web -c gray,green,blue \"npm run db -w backend\" \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "ai": "node ai-service/start.mjs",
-    "dev:app":"concurrently -n api,web -c green,blue \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "dev:app": "concurrently -n api,web -c green,blue \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build -w backend && npm run build -w frontend",
     "typecheck": "npm run typecheck -w backend && npx tsc -p frontend/tsconfig.json --noEmit",
     "test": "npm run test -w backend && npm run test -w frontend",
     "test:e2e": "playwright test",
+    "test:agent": "node tools/test-agent/index.mjs",
     "setup": "npm run prisma:deploy -w backend && npm run prisma:seed -w backend",
     "prisma:generate": "npm run prisma:generate -w backend",
     "prisma:migrate": "npm run prisma:migrate -w backend",
     "prisma:seed": "npm run prisma:seed -w backend",
     "prisma:studio": "npm run prisma:studio -w backend",
     "backup": "npm run backup -w backend",
-    "restore": "npm run restore -w backend --"
+    "restore": "npm run restore -w backend --",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "hooks:install": "node tools/test-agent/install-hooks.mjs",
+    "prepare": "node tools/test-agent/install-hooks.mjs --quiet"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.48.0",
-    "concurrently": "^9.0.0"
+    "concurrently": "^9.0.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript-eslint": "^8.75.0"
+  },
+  "overrides": {
+    "@types/express": "^4.17.25"
   }
 }

@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+playwright-report
+test-results
+test-reports
+backend/.pgdata
+backend/uploads*
+backend/prisma/migrations
+ai-service
+docs
+package-lock.json
+*.md

@@ -1,6 +1,6 @@
 import {
   Bell, ClipboardCheck, ClipboardList, FileSearch, FolderKanban, GitCompareArrows, Handshake, LayoutDashboard, ListChecks, LogOut, MapPin,
-  Menu, PackagePlus, PackageSearch, ScrollText, Search, Settings, ShieldCheck, Tags, UserRound, Users, X, type LucideIcon,
+  Menu, PackagePlus, PackageSearch, ScrollText, Search, Settings, ShieldCheck, Tags, Users, X, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";

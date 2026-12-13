@@ -6,6 +6,7 @@ import { HttpError } from "../utils/http-error.js";
 import { logger } from "../utils/logger.js";
 import { createSessionToken, hashSessionToken } from "../utils/session-token.js";
 import { audit } from "./audit.service.js";
+import { clearLoginFailures, lockRemainingMs, recordLoginFailure } from "./login-throttle.service.js";
 
 type PublicUser = { id: string; email: string; displayName: string; role: Role; isActive: boolean; department?: string | null };
 const publicUser = (u: PublicUser): PublicUser => ({ id: u.id, email: u.email, displayName: u.displayName, role: u.role, isActive: u.isActive, department: u.department ?? null });
@@ -41,17 +42,27 @@ export async function register(input: { email: string; displayName: string; pass
 }
 
 export async function login(input: { email: string; password: string }, ip?: string) {
+  // Checked before the password and identical for unknown emails, so a lock reveals nothing.
+  const wait = lockRemainingMs(input.email);
+  if (wait) {
+    const minutes = Math.ceil(wait / 60_000);
+    throw new HttpError(429, "ACCOUNT_TEMPORARILY_LOCKED", `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`, { retryAfterSeconds: Math.ceil(wait / 1000) });
+  }
   const user = await prisma.user.findUnique({ where: { email: input.email } });
   const valid = user ? await argon2.verify(user.passwordHash, input.password) : await argon2.verify(await getDummyHash(), input.password).then(() => false);
   if (!user || !valid) {
     logger.security("login_failed", { ip });
+    const locked = recordLoginFailure(input.email);
+    if (locked) logger.security("login_locked", { ip, minutes: env.LOGIN_LOCK_MINUTES });
     if (user) await audit({ actorId: user.id, action: "LOGIN_FAILED", targetType: "User", targetId: user.id, outcome: "DENIED", ipAddress: ip });
+    if (user && locked) await audit({ actorId: user.id, action: "LOGIN_LOCKED", targetType: "User", targetId: user.id, outcome: "DENIED", after: { minutes: env.LOGIN_LOCK_MINUTES }, ipAddress: ip });
     throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect");
   }
   if (!user.isActive) {
     await audit({ actorId: user.id, action: "LOGIN_BLOCKED_DISABLED", targetType: "User", targetId: user.id, outcome: "DENIED", ipAddress: ip });
     throw new HttpError(403, "ACCOUNT_DISABLED", "This account is disabled. Contact an administrator.");
   }
+  clearLoginFailures(input.email);
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   const session = await issueSession(user.id);
   return { user: publicUser(user), ...session };
@@ -78,11 +89,14 @@ export async function resetPassword(input: { token: string; password: string }, 
     prisma.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
     prisma.session.deleteMany({ where: { userId: record.userId } }),
   ]);
+  const owner = await prisma.user.findUnique({ where: { id: record.userId }, select: { email: true } });
+  if (owner) clearLoginFailures(owner.email);
   await audit({ actorId: record.userId, action: "PASSWORD_RESET_COMPLETED", targetType: "User", targetId: record.userId, ipAddress: ip });
 }
 
-export async function logout(sessionId?: string) {
-  if (sessionId) await prisma.session.deleteMany({ where: { id: sessionId } });
+/** Delete the session behind a cookie token, if any (works for expired sessions too). */
+export async function logoutToken(token: string) {
+  await prisma.session.deleteMany({ where: { tokenHash: hashSessionToken(token) } });
 }
 export async function logoutAll(userId: string) {
   await prisma.session.deleteMany({ where: { userId } });

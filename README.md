@@ -22,7 +22,7 @@ Prisma, local file storage. No cloud database, no paid APIs. AI image matching i
 
 ## 1. Prerequisites
 
-- **Node.js 20+** (developed on Node 26) and npm 10+
+- **Node.js 20.19+** (CI uses the version in `.nvmrc`; developed on Node 26) and npm 10+
 - Windows, macOS or Linux. **No PostgreSQL installation is needed** – `npm run db` runs real PostgreSQL
   binaries from inside the project (`backend/.pgdata`). If you prefer your own PostgreSQL 15+, see §6.
 - Optional: Python 3.11+ for the AI service.
@@ -78,7 +78,40 @@ npm test                   # backend (Vitest + Supertest, real PostgreSQL `findi
 npm run test:e2e           # Playwright – workflows A, B, C on an isolated stack (:4100/:5174, `findit_e2e`)
 npx playwright install chromium   # first time only, for E2E
 npm run typecheck          # TypeScript, both workspaces
+npm run lint               # ESLint (TypeScript + React Hooks rules), whole repo
+npm run format             # Prettier (config in .prettierrc.json; not enforced yet – see below)
 ```
+
+**Automatic run on every commit:** a git `post-commit` hook (`.githooks/`, switched on by `npm install` or
+`npm run hooks:install`) starts the test agent in the background after each `git commit` – the commit itself is never
+delayed – and opens the report in your browser when it finishes (~3–4 min, including E2E). Each report shows the commit
+it tested; `test-reports/index.html` lists every run; progress is in `test-reports/hook.log`. Commit again while a run is
+going and one follow-up run tests the newest commit. Rebases, merges and cherry-picks are not tested commit-by-commit.
+Keep `npm run db` running so the database stages can run.
+
+| To… | Do |
+|---|---|
+| Skip one commit | `$env:FINDIT_SKIP_TESTS=1; git commit …; Remove-Item Env:FINDIT_SKIP_TESTS` (PowerShell) · `FINDIT_SKIP_TESTS=1 git commit …` (bash) |
+| Skip the E2E stage | set `FINDIT_HOOK_E2E=0` in your environment |
+| Turn the hook off | `git config --unset core.hooksPath` |
+
+**CI:** `.github/workflows/ci.yml` runs lint and the full test agent (including E2E) against PostgreSQL 17 on every
+push to `main` and every pull request; the report is attached to the run and shown in the job summary.
+Prettier is configured but the codebase has not been reformatted yet; do that once as a formatting-only commit
+(`npm run format`) before adding `npm run format:check` to CI.
+
+**Test agent** – one command that checks the environment, runs every stage and writes a report listing every test case:
+
+```bash
+npm run test:agent               # typecheck + backend + frontend
+npm run test:agent -- --e2e      # also the Playwright workflows
+npm run test:agent -- --only=frontend,backend --no-typecheck
+```
+
+Reports go to `test-reports/<timestamp>/` (`report.html` – filterable, `report.md`, `results.json`, one log per stage);
+the latest run is also copied to `test-reports/latest-report.html`. Each test case gets an ID (`TC-AUTH-001`…), its
+functional area, layer, result, duration and file location; cases whose stage couldn't run are listed as *Not run* with
+the reason. The exit code is non-zero if any stage failed or was blocked, so it can gate CI.
 
 Results and coverage by requirement: `docs/test-summary.md` and `docs/requirements-traceability.md`.
 
@@ -133,8 +166,35 @@ Uses free, open-source models running locally on CPU (no paid API; photos never 
 The default is `AI_ENABLED=false`. If the service is down, FindIt keeps working with perceptual hashing plus
 rule-based matching. **A similarity score never proves ownership and never approves a claim.**
 
-## 8. Security notes
+## 8. Email notifications
 
+When a newly reported **found** item matches someone's **lost** report, the owner gets an email –
+*"Good news – your lost "Blue Water Bottle" may have been found"* – with the found item's name, category, location,
+date and similarity, and a **Review the match** button. Identifying marks, evidence, photos and the finder's identity
+are never included. Users can switch email off in **Settings → Email notifications** (in-app alerts continue).
+
+Emails are queued in the database (`EmailOutbox`) and sent by a background worker with retries (1, 5, 15, 60 min;
+`FAILED` after 5 attempts), so a slow or unavailable mail server never affects the app. Off by default:
+
+```bash
+# backend/.env
+EMAIL_ENABLED=true
+EMAIL_TRANSPORT=smtp            # or "log" to only log recipient + subject (no mail server needed)
+SMTP_HOST=localhost             # your company's SMTP relay in production
+SMTP_PORT=1025                  # 587 (STARTTLS) / 465 with SMTP_SECURE=true for a real server
+EMAIL_FROM="FindIt Lost & Found <findit@yourcompany.com>"
+APP_BASE_URL=https://findit.yourcompany.com   # used for links in emails
+```
+
+To try it locally, run [Mailpit](https://mailpit.axllent.org) (catches all mail on port 1025, inbox at
+http://localhost:8025), set `EMAIL_ENABLED=true`, restart the API, then report a lost item and a matching found item
+as two different users. Apply the new migration first: `npm run setup` (or `npm run prisma:deploy -w backend`).
+
+## 9. Security notes
+
+- Brute force: per-IP rate limits plus a per-account lockout (`LOGIN_MAX_FAILURES` failures within
+  `LOGIN_FAILURE_WINDOW_MINUTES` → locked for `LOGIN_LOCK_MINUTES`; defaults 5 / 15 / 15). Unknown emails are
+  throttled identically, so the lock does not reveal which accounts exist.
 - Passwords: argon2id. Sessions: random opaque tokens in HTTP-only, SameSite=Lax cookies (`Secure` in production);
   only a SHA-256 of the token is stored. Disabled users and role changes revoke sessions immediately.
 - Authorization is enforced on every API route; UI guards are convenience only.
@@ -145,7 +205,7 @@ rule-based matching. **A similarity score never proves ownership and never appro
   errors never leak stack traces; logs scrub secrets and claim content.
 - Set `NODE_ENV=production`, a real `FRONTEND_ORIGIN`, and serve behind HTTPS (e.g. Caddy/Nginx) for any shared deployment.
 
-## 9. Operations
+## 10. Operations
 
 Backup/restore of the database **and** the `backend/uploads` folder: `npm run backup` / `npm run restore -- <folder>` (database stopped) – details in `docs/operations.md`.
 Current status, known limitations and next steps: `docs/implementation-status.md`, `docs/known-limitations.md`.

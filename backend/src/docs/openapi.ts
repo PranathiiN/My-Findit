@@ -91,7 +91,7 @@ const schemas: Record<string, object> = {
   Email: { type: "object", required: ["email"], properties: { email: str } },
   ResetPassword: { type: "object", required: ["token", "password"], properties: { token: str, password: str } },
   Profile: { type: "object", properties: { displayName: str, department: str, phone: str } },
-  Preferences: { type: "object", properties: { notifyMatches: { type: "boolean" }, notifyClaims: { type: "boolean" } } },
+  Preferences: { type: "object", properties: { notifyMatches: { type: "boolean" }, notifyClaims: { type: "boolean" }, emailNotifications: { type: "boolean" } } },
   ChangePassword: { type: "object", required: ["currentPassword", "newPassword"], properties: { currentPassword: str, newPassword: str } },
   ReportFields: { type: "object", required: ["name", "categoryId", "description", "locationId", "eventDate"], properties: { name: str, categoryId: uuid, description: str, brand: str, color: str, identifyingMarks: str, locationId: uuid, eventDate: { type: "string", format: "date" }, approximateTime: { type: "string", example: "14:30" }, additionalInfo: str, removeImageIds: { type: "array", items: uuid } } },
   Claim: { type: "object", required: ["foundReportId", "explanation", "declaration"], properties: { foundReportId: uuid, lostReportId: uuid, explanation: str, supportingInfo: str, declaration: { type: "boolean", enum: [true] } } },

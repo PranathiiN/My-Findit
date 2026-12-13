@@ -28,7 +28,7 @@ export function BrowsePage() {
   };
   const set = (patch: Record<string, string | number>) => {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) (v === "" ? next.delete(k) : next.set(k, String(v)));
+    for (const [k, v] of Object.entries(patch)) { if (v === "") next.delete(k); else next.set(k, String(v)); }
     if (!("page" in patch)) next.delete("page");
     setParams(next);
   };

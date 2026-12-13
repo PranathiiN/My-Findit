@@ -17,6 +17,7 @@ import { getSettings, saveSettings, settingsSchema } from "../services/config.se
 import { getAiStatus } from "../services/ai.service.js";
 import { adminFlagSchema, adminStatusSchema, adminUpdateReportSchema, listReportsQuery } from "../validators/report.validators.js";
 import { decisionSchema, handoverSchema, listClaimsQuery, listRecoveriesQuery, rejectSchema } from "../validators/claim.validators.js";
+import { officeDateRange } from "../utils/dates.js";
 
 const viewer = (req: Request) => req.auth!.user;
 const id = (req: Request) => idParam.parse(req.params).id;
@@ -120,7 +121,7 @@ export const listAudit = async (req: Request, res: Response) => {
     ...(q.targetId ? { targetId: q.targetId } : {}),
     ...(q.actorId ? { actorId: q.actorId } : {}),
     ...(q.outcome ? { outcome: q.outcome } : {}),
-    createdAt: { ...(q.dateFrom ? { gte: new Date(`${q.dateFrom}T00:00:00Z`) } : {}), ...(q.dateTo ? { lte: new Date(`${q.dateTo}T23:59:59Z`) } : {}) },
+    createdAt: officeDateRange(q.dateFrom, q.dateTo), // office-local calendar days
     ...(q.q ? { OR: [{ action: { contains: q.q, mode: "insensitive" } }, { actor: { displayName: { contains: q.q, mode: "insensitive" } } }, { targetId: { contains: q.q } }] } : {}),
   };
   const [rows, total, actions] = await prisma.$transaction([

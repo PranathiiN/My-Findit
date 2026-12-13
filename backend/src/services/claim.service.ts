@@ -4,6 +4,7 @@ import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
 import { HttpError } from "../utils/http-error.js";
 import { claimRef, paginate, paged, reportRef } from "../utils/http.js";
+import { isAdminRole } from "../utils/roles.js";
 import { audit } from "./audit.service.js";
 import { getSettings } from "./config.service.js";
 import { notify, notifyAdmins, NotificationType } from "./notification.service.js";
@@ -12,7 +13,7 @@ import type { createClaimSchema, listClaimsQuery } from "../validators/claim.val
 
 type Viewer = { id: string; role: string };
 type Tx = Prisma.TransactionClient;
-const isAdmin = (v: Viewer) => v.role === "ADMIN" || v.role === "SUPER_ADMIN";
+const isAdmin = (v: Viewer) => isAdminRole(v.role);
 
 export const ACTIVE_CLAIM_STATUSES: ClaimStatus[] = ["PENDING", "UNDER_REVIEW", "APPROVED"];
 
@@ -61,7 +62,7 @@ function serializeClaim(c: ClaimRow, viewer: Viewer, extra: Record<string, unkno
     },
     lostReport: c.lostReport ? { id: c.lostReport.id, ref: reportRef("LOST", c.lostReport.refNo), name: c.lostReport.name, status: c.lostReport.status, eventDate: c.lostReport.eventDate.toISOString().slice(0, 10), location: c.lostReport.location.name, category: c.lostReport.category.name, identifyingMarks: c.lostReport.identifyingMarks, description: c.lostReport.description } : null,
     evidence: c.evidence.map((e) => ({ ...e, url: `/api/files/${e.id}` })),
-    notes: c.notes.filter((n) => admin || n.visibleToClaimant).map((n) => ({ id: n.id, body: n.body, visibleToClaimant: n.visibleToClaimant, createdAt: n.createdAt, author: { id: n.author.id, displayName: n.author.displayName, isStaff: n.author.role !== "EMPLOYEE" } })),
+    notes: c.notes.filter((n) => admin || n.visibleToClaimant).map((n) => ({ id: n.id, body: n.body, visibleToClaimant: n.visibleToClaimant, createdAt: n.createdAt, author: { id: n.author.id, displayName: n.author.displayName, isStaff: isAdminRole(n.author.role) } })),
     recovery: c.recovery ? { id: c.recovery.id, handedOverAt: c.recovery.handedOverAt, recipientName: c.recovery.recipientName, verifier: c.recovery.verifier } : null,
     permissions: {
       canWithdraw: c.claimantId === viewer.id && ["PENDING", "UNDER_REVIEW"].includes(c.status),
@@ -194,6 +195,11 @@ export async function addEvidence(user: Viewer, id: string, files: Express.Multe
   const stored = await storeUploads(files, "CLAIM_EVIDENCE");
   try {
     await prisma.$transaction(async (tx) => {
+      // Same lock as withdraw/approve/reject, so the status and the file count are re-checked race-free.
+      await lockReport(tx, c.foundReportId);
+      const fresh = await tx.claim.findUniqueOrThrow({ where: { id }, select: { status: true, _count: { select: { evidence: true } } } });
+      if (!["PENDING", "UNDER_REVIEW"].includes(fresh.status)) throw new HttpError(409, "INVALID_TRANSITION", "Evidence can only be added while the claim is pending or under review");
+      if (fresh._count.evidence + stored.length > env.MAX_EVIDENCE_FILES) throw new HttpError(400, "TOO_MANY_FILES", `A claim can have at most ${env.MAX_EVIDENCE_FILES} evidence files`);
       await tx.fileAsset.createMany({ data: stored.map((s) => ({ kind: "CLAIM_EVIDENCE" as const, claimId: id, uploaderId: user.id, storageName: s.storageName, originalName: s.originalName, mimeType: s.mimeType, sizeBytes: s.sizeBytes, sha256: s.sha256 })) });
       await audit({ actorId: user.id, action: "CLAIM_EVIDENCE_ADDED", targetType: "Claim", targetId: id, after: { files: stored.length }, ipAddress: ip }, tx);
     });

@@ -23,6 +23,7 @@ backend/uploads-e2e/
 # tests
 playwright-report/
 test-results/
+test-reports/
 
 # optional AI service
 ai-service/.venv/
@@ -30,3 +31,7 @@ ai-service/models/*
 !ai-service/models/.gitkeep
 __pycache__/
 /backups/
+
+# build caches & editor lock files
+*.tsbuildinfo
+~$*

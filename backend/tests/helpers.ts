@@ -5,6 +5,7 @@ import type { Role } from "@prisma/client";
 import { createApp } from "../src/app.js";
 import { prisma } from "../src/config/prisma.js";
 import { clearSettingsCache } from "../src/services/config.service.js";
+import { resetLoginThrottle } from "../src/services/login-throttle.service.js";
 import { processPendingJobs } from "../src/services/matching/match.service.js";
 
 export const app = createApp();
@@ -25,6 +26,7 @@ export async function resetDb() {
     }
   }
   clearSettingsCache();
+  resetLoginThrottle();
 }
 
 export async function createUser(role: Role = "EMPLOYEE", overrides: { email?: string; displayName?: string; isActive?: boolean } = {}) {

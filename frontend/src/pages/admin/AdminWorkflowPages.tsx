@@ -21,7 +21,7 @@ export function AdminMatchesPage() {
   const qc = useQueryClient();
   const [keyword, setKeyword] = useState(params.get("q") ?? "");
   const f = { status: params.get("status") ?? "", minScore: params.get("minScore") ?? "", q: params.get("q") ?? "", activeOnly: params.get("activeOnly") === "true", page: Number(params.get("page") ?? 1) };
-  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k)); if (!("page" in patch)) n.delete("page"); setParams(n); };
+  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); } if (!("page" in patch)) n.delete("page"); setParams(n); };
   const q = useQuery({ queryKey: ["admin", "matches", f], queryFn: () => api<Paged<Match>>(`/admin/matches${toQuery({ ...f, pageSize: 10 })}`), placeholderData: keepPreviousData });
   const refreshAll = useMutation({ mutationFn: () => api<{ data: { queuedReports: number } }>("/admin/matches/refresh", { method: "POST" }), onSuccess: (r) => { toast.success(`Matching queued for ${r.data.queuedReports} active reports.`); setTimeout(() => void qc.invalidateQueries({ queryKey: ["admin", "matches"] }), 2500); }, onError: (e) => toast.error(errorMessage(e)) });
   return (
@@ -62,7 +62,7 @@ export function AdminClaimsPage() {
   const [params, setParams] = useSearchParams();
   const [keyword, setKeyword] = useState(params.get("q") ?? "");
   const f = { status: params.get("status") ?? "", q: params.get("q") ?? "", sort: params.get("sort") ?? "oldest", conflictsOnly: params.get("conflicts") === "1", page: Number(params.get("page") ?? 1) };
-  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k)); if (!("page" in patch)) n.delete("page"); setParams(n); };
+  const set = (patch: Record<string, string>) => { const n = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); } if (!("page" in patch)) n.delete("page"); setParams(n); };
   const q = useQuery({ queryKey: ["admin", "claims", f], queryFn: () => api<Paged<Claim>>(`/admin/claims${toQuery({ ...f, pageSize: 15 })}`), placeholderData: keepPreviousData });
   const tabs: { value: string; label: string }[] = [{ value: "", label: "All" }, ...(["PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED", "COMPLETED", "WITHDRAWN"] as ClaimStatus[]).map((s) => ({ value: s, label: claimStatusLabel[s] }))];
   return (
