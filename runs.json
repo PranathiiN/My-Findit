@@ -1,5 +1,19 @@
 [
   {
+    "id": "2026-12-14_0641_c9d77ff",
+    "at": "2026-12-14T06:41:07.473Z",
+    "verdict": "PASS",
+    "totals": {
+      "total": 162,
+      "passed": 162
+    },
+    "durationMs": 58788,
+    "sha": "c9d77ff32eb0cdb42f036ed3f7cef18705e767ed",
+    "subject": "Treat a blank APP_BASE_URL as unset (fixes CI)",
+    "branch": "main",
+    "ciUrl": "https://github.com/PranathiiN/My-Findit/actions/runs/49228665213"
+  },
+  {
     "id": "2026-12-14_0635_830268b",
     "at": "2026-12-14T06:35:23.514Z",
     "verdict": "FAIL",
