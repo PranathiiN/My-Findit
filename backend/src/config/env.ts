@@ -41,7 +41,7 @@ const schema = z.object({
   SMTP_PASSWORD: z.string().default(""),
   EMAIL_FROM: z.string().min(3).default("FindIt Lost & Found <findit@localhost>"),
   /** Base URL used for links in emails; defaults to FRONTEND_ORIGIN. */
-  APP_BASE_URL: z.string().url().optional(),
+  APP_BASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
   EMAIL_WORKER_INTERVAL_MS: z.coerce.number().int().min(250).default(5000),
 });
 
