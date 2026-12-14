@@ -1,0 +1,18 @@
+[
+  {
+    "id": "2026-12-14_0635_830268b",
+    "at": "2026-12-14T06:35:23.514Z",
+    "verdict": "FAIL",
+    "totals": {
+      "total": 176,
+      "not run": 131,
+      "passed": 31,
+      "failed": 14
+    },
+    "durationMs": 18310,
+    "sha": "830268b42591cf2caad50c740f2847b4e9615f83",
+    "subject": "Photo auto-fill for name, color, brand and visible text; save CI test reports to a test-reports branch",
+    "branch": "main",
+    "ciUrl": "https://github.com/PranathiiN/My-Findit/actions/runs/49228055782"
+  }
+]
