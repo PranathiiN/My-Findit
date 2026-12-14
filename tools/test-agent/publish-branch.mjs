@@ -32,6 +32,18 @@ const id = `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCD
 const ciUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null;
 const subject = process.env.COMMIT_SUBJECT || result.commit?.subject || "";
 
+// Per-area totals for this run (shown on the branch page; email gets its own column).
+const areas = [];
+for (const c of result.cases ?? []) {
+  let a = areas.find((x) => x.code === c.areaCode);
+  if (!a) areas.push((a = { code: c.areaCode, name: c.area, total: 0, passed: 0, failed: 0 }));
+  a.total++;
+  if (c.status === "passed") a.passed++;
+  else if (c.status === "failed") a.failed++;
+}
+const emailArea = areas.find((a) => a.code === "EMAIL");
+const email = emailArea ? { passed: emailArea.passed, total: emailArea.total } : null;
+
 // Copy this run, and replace latest/.
 const runDir = path.join(branchDir, "runs", id);
 for (const dir of [runDir, path.join(branchDir, "latest")]) {
@@ -44,7 +56,7 @@ for (const dir of [runDir, path.join(branchDir, "latest")]) {
 const indexFile = path.join(branchDir, "runs.json");
 let runs = [];
 try { if (existsSync(indexFile)) runs = JSON.parse(readFileSync(indexFile, "utf8")); } catch { runs = []; }
-runs = [{ id, at: result.generatedAt, verdict: result.verdict, totals: result.totals, durationMs: result.durationMs, sha, subject, branch: process.env.GITHUB_REF_NAME ?? result.commit?.branch ?? "", ciUrl }, ...runs.filter((r) => r.id !== id)];
+runs = [{ id, at: result.generatedAt, verdict: result.verdict, totals: result.totals, durationMs: result.durationMs, email, sha, subject, branch: process.env.GITHUB_REF_NAME ?? result.commit?.branch ?? "", ciUrl }, ...runs.filter((r) => r.id !== id)];
 const kept = runs.slice(0, MAX_RUNS);
 for (const old of runs.slice(MAX_RUNS)) rmSync(path.join(branchDir, "runs", old.id), { recursive: true, force: true });
 const keep = new Set(kept.map((r) => r.id));
@@ -56,6 +68,8 @@ const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
 const icon = (v) => (v === "PASS" ? "✅ PASS" : "❌ FAIL");
 const when = (iso) => new Date(iso).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 const latest = kept[0];
+// GitHub's heading anchors: lower-case, spaces → "-", most punctuation dropped.
+const anchor = (h) => h.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ /g, "-");
 const lines = [
   "# FindIt test reports",
   "",
@@ -64,11 +78,19 @@ const lines = [
   "",
   `**Latest:** ${icon(latest.verdict)} – ${latest.totals.passed ?? 0}/${latest.totals.total} passed – \`${latest.sha.slice(0, 7)}\` ${cell(latest.subject)} – ${when(latest.at)} · [report](latest/report.md) · [Excel](latest/report.csv)`,
   "",
-  "| When | Commit | Result | Passed | Failed | Not run | Total | Report | Excel | CI run |",
-  "|---|---|---|---|---|---|---|---|---|---|",
+  "## Latest run by feature",
+  "",
+  "| Feature | Passed | Failed | Total | Test cases |",
+  "|---|---|---|---|---|",
+  ...areas.map((a) => `| ${a.failed ? "❌" : "✅"} ${cell(a.name)} | ${a.passed} | ${a.failed} | ${a.total} | [open](latest/report.md#${anchor(a.name)}) |`),
+  "",
+  "## All runs",
+  "",
+  "| When | Commit | Result | Passed | Failed | Not run | Total | Email tests | Report | Excel | CI run |",
+  "|---|---|---|---|---|---|---|---|---|---|---|",
   ...kept.map((r) => {
     const t = r.totals ?? {};
-    return `| ${when(r.at)} | \`${r.sha.slice(0, 7)}\` ${cell(r.subject)} | ${icon(r.verdict)} | ${t.passed ?? 0} | ${t.failed ?? 0} | ${t["not run"] ?? 0} | ${t.total ?? 0} | [report](runs/${r.id}/report.md) | [csv](runs/${r.id}/report.csv) | ${r.ciUrl ? `[logs](${r.ciUrl})` : "–"} |`;
+    return `| ${when(r.at)} | \`${r.sha.slice(0, 7)}\` ${cell(r.subject)} | ${icon(r.verdict)} | ${t.passed ?? 0} | ${t.failed ?? 0} | ${t["not run"] ?? 0} | ${t.total ?? 0} | ${r.email ? `${r.email.passed}/${r.email.total}` : "–"} | [report](runs/${r.id}/report.md) | [csv](runs/${r.id}/report.csv) | ${r.ciUrl ? `[logs](${r.ciUrl})` : "–"} |`;
   }),
   "",
   `_Showing the last ${MAX_RUNS} runs at most. The HTML version of each report (\`report.html\`, with PDF/Excel download buttons) is in the same folder – download it to view it in a browser._`,
