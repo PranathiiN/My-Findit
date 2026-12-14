@@ -11,7 +11,8 @@ import * as recovery from "../services/recovery.service.js";
 import * as ai from "../services/ai.service.js";
 import * as storage from "../services/storage.service.js";
 import { HttpError } from "../utils/http-error.js";
-import { createReportSchema, listReportsQuery, updateReportSchema, withdrawSchema } from "../validators/report.validators.js";
+import { createReportSchema, listReportsQuery, similarFoundQuery, updateReportSchema, withdrawSchema } from "../validators/report.validators.js";
+import * as similar from "../services/similar.service.js";
 import { createClaimSchema, listClaimsQuery, noteSchema } from "../validators/claim.validators.js";
 
 const viewer = (req: Request) => req.auth!.user;
@@ -26,6 +27,8 @@ export const getCategories = async (_req: Request, res: Response) => res.json({ 
 export const getLocations = async (_req: Request, res: Response) => res.json({ data: await catalog.listLocations(false) });
 
 // Reports
+/** "Is it one of these?" – found items resembling a lost report that is still being written. */
+export const similarFound = async (req: Request, res: Response) => res.json({ data: await similar.findSimilarFound(viewer(req), similarFoundQuery.parse(req.query)) });
 export const createLost = async (req: Request, res: Response) =>
   res.status(201).json({ data: await reports.createReport(viewer(req), "LOST", createReportSchema.parse(req.body), files(req), req.ip) });
 export const createFound = async (req: Request, res: Response) =>

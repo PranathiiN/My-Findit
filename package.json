@@ -29,7 +29,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "hooks:install": "node tools/test-agent/install-hooks.mjs",
-    "prepare": "node tools/test-agent/install-hooks.mjs --quiet"
+    "prepare": "node tools/test-agent/install-hooks.mjs --quiet",
+    "email:check": "npm run email:check -w backend --"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -34,6 +34,7 @@ export default defineConfig({
         RATE_LIMIT_ENABLED: "false",
         MATCH_WORKER_INTERVAL_MS: "500",
         AI_ENABLED: "false",
+        EMAIL_ENABLED: "false", // never send real email from end-to-end tests, whatever backend/.env says
       },
     },
     {

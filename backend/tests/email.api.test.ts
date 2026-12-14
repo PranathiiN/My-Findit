@@ -146,3 +146,11 @@ describe("email template", () => {
     expect(e.text).toContain("Date found: 10 Dec 2026");
   });
 });
+
+describe("test-only addresses", () => {
+  it("recognises reserved test domains that can never receive mail", async () => {
+    const { isUndeliverableTestAddress } = await import("../src/services/email/mailer.js");
+    for (const a of ["sara.thomas@findit.local", "x@y.test", "a@b.example", "q@w.invalid", "me@localhost"]) expect(isUndeliverableTestAddress(a)).toBe(true);
+    for (const a of ["nemallapudip@gmail.com", "arjun@company.co.in", "x@local.com"]) expect(isUndeliverableTestAddress(a)).toBe(false);
+  });
+});

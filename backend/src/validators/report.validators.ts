@@ -18,6 +18,17 @@ export const reportFieldsSchema = z.object({
 });
 
 export const createReportSchema = reportFieldsSchema;
+
+/** What has been typed so far on Report Lost – everything but the item name is optional. */
+export const similarFoundQuery = z.object({
+  name: z.string().trim().min(3, "Type at least 3 characters").max(120),
+  categoryId: z.preprocess((v) => (v === "" ? undefined : v), z.string().uuid().optional()),
+  locationId: z.preprocess((v) => (v === "" ? undefined : v), z.string().uuid().optional()),
+  eventDate: z.preprocess((v) => (v === "" ? undefined : v), isoDate.optional()),
+  description: optionalText(2000),
+  brand: optionalText(80),
+  color: optionalText(60),
+});
 export const updateReportSchema = reportFieldsSchema.partial().extend({
   removeImageIds: z.array(z.string().uuid()).max(10).optional(),
 });

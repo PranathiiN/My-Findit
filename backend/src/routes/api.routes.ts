@@ -24,6 +24,7 @@ apiRouter.get("/locations", h(e.getLocations));
 apiRouter.get("/reports", h(e.listReports));
 apiRouter.post("/reports/lost", ...images, h(e.createLost));
 apiRouter.post("/reports/found", ...images, h(e.createFound));
+apiRouter.get("/reports/similar-found", h(e.similarFound)); // before /reports/:id
 apiRouter.get("/reports/:id", h(e.getReport));
 apiRouter.patch("/reports/:id", ...images, h(e.updateReport));
 apiRouter.post("/reports/:id/withdraw", h(e.withdrawReport));

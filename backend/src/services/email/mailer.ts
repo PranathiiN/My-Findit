@@ -23,8 +23,19 @@ function smtpTransport() {
   return smtp;
 }
 
+/**
+ * Addresses on reserved test domains (RFC 2606 / 6761: .local, .test, .example, .invalid, .localhost) can never
+ * be delivered. Demo and test accounts use them (e.g. sara.thomas@findit.local), so a real mail server would
+ * only bounce them back to EMAIL_FROM. They are skipped – logged, not sent – except to the memory transport.
+ */
+export const isUndeliverableTestAddress = (to: string) => /(^|\.)(local|test|example|invalid|localhost)$/i.test(to.trim().split("@").pop() ?? "");
+
 /** Deliver one email through the configured transport. Throws on failure (the queue retries). */
 export async function deliver(email: OutgoingEmail) {
+  if (env.EMAIL_TRANSPORT === "smtp" && isUndeliverableTestAddress(email.to)) {
+    logger.info("Email skipped – test address can't receive mail", { to: email.to, subject: email.subject });
+    return;
+  }
   switch (env.EMAIL_TRANSPORT) {
     case "memory":
       if (memoryFailures.remaining > 0) {

@@ -10,6 +10,7 @@ import { Field, Select, TextArea, TextInput } from "../../components/ui/Form";
 import { PageHeader } from "../../components/ui/Layout";
 import { useToast } from "../../components/ui/Toast";
 import { AiSuggestedTag, PhotoAnalysisStatus, usePhotoSuggestions, type SuggestableField } from "../../features/ai/PhotoSuggestions";
+import { SimilarFoundPanel } from "../../features/lost-check/SimilarFoundPanel";
 import { useCategories, useLocations } from "../../hooks/queries";
 import { api, ApiError, errorMessage, fileUrl, multipart } from "../../services/api";
 import type { Report, ReportType } from "../../types";
@@ -57,13 +58,16 @@ function ReportForm({ type, report }: { type: ReportType; report?: Report }) {
   const [files, setFiles] = useState<File[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const { register, handleSubmit, reset, getValues, setValue, watch, setError: setFieldError, formState: { errors, isSubmitting, isDirty } } = useForm<FormValues>({ resolver: zodResolver(reportSchema) });
+  const { register, handleSubmit, reset, getValues, setValue, watch, setError: setFieldError, formState: { errors, isSubmitting, isDirty, dirtyFields } } = useForm<FormValues>({ resolver: zodResolver(reportSchema) });
 
   // AI pre-fill (new reports only): suggest Category + Description from the first photo.
   const getField = useCallback((f: SuggestableField) => getValues(f), [getValues]);
   const setField = useCallback((f: SuggestableField, v: string) => setValue(f, v, { shouldDirty: true, shouldValidate: v !== "" }), [setValue]);
   const ai = usePhotoSuggestions({ enabled: !report, photo: files[0], get: getField, set: setField });
   const [categoryValue, descriptionValue] = watch(["categoryId", "description"]);
+  // "Is it one of these?" – new lost reports only.
+  const checkFound = lost && !report;
+  const [dName, dLocation, dDate, dBrand, dColor] = watch(["name", "locationId", "eventDate", "brand", "color"]);
 
   useEffect(() => {
     if (report) {
@@ -125,6 +129,7 @@ function ReportForm({ type, report }: { type: ReportType; report?: Report }) {
             </div>
           </div>
           <div className="space-y-5">
+            {checkFound && <SimilarFoundPanel draft={{ name: dName, categoryId: categoryValue, locationId: dLocation, eventDate: dirtyFields.eventDate ? dDate : undefined /* today is only the default until they pick a date */, description: descriptionValue, brand: dBrand, color: dColor }} />}
             <Field label={lost ? "Last seen location" : "Found location"} htmlFor="locationId" required error={errors.locationId?.message}>
               <Select id="locationId" invalid={!!errors.locationId} {...register("locationId")} defaultValue="">
                 <option value="" disabled>Select location</option>

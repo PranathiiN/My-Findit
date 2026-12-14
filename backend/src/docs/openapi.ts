@@ -30,6 +30,7 @@ const ops: Op[] = [
   ["post", "/ai/photo-suggestions", "AI assist", "Suggest category + description from one photo (multipart field `image`; processed in memory, never stored). Returns { available, category: { id, name, confidence } | null, description | null }"],
   ["get", "/matches", "Matches","Potential matches for my reports", { query: ["page", "pageSize", "reportId", "includeDismissed"] }],
   ["get", "/matches/{id}", "Matches", "Match details with score, reasons and differences"],
+  ["get", "/reports/similar-found", "Reports", "Found items resembling a lost report still being written (name required; category, location, date, description, brand, color optional)"],
   ["post", "/matches/{id}/review", "Matches", "Dismiss / restore / confirm a suggestion (lost-report owner or admin)", { body: "MatchReview" }],
   ["post", "/claims", "Claims", "Submit an ownership claim (multipart: data=JSON, evidence[])", { multipart: "Claim" }],
   ["get", "/claims", "Claims", "My claims", { query: ["page", "pageSize", "status"] }],

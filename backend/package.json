@@ -16,7 +16,8 @@
     "prisma:seed": "tsx prisma/seed.ts",
     "prisma:studio": "prisma studio",
     "backup": "tsx scripts/backup.ts backup",
-    "restore": "tsx scripts/backup.ts restore"
+    "restore": "tsx scripts/backup.ts restore",
+    "email:check": "tsx scripts/email-check.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
