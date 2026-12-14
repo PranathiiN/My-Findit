@@ -18,6 +18,9 @@ export const AREAS = [
   { code: "ADM", name: "In-app notifications & administration", match: /^notifications|^admin/ },
   { code: "SIM", name: "Similar found items (Report Lost)", match: /^similar-found\./ },
   { code: "SEC", name: "Security & concurrency", match: /hardening|security|concurrency/ },
+  // Frontend tests that belong to a feature go with that feature, not under "Frontend UI".
+  { code: "AI", name: "AI assistance", match: /^photoSuggestions\./, scope: "frontend" },
+  { code: "SIM", name: "Similar found items (Report Lost)", match: /^similarFoundPanel\./, scope: "frontend" },
   { code: "UI", name: "Frontend UI", match: /\.test\.tsx?$/, scope: "frontend" },
   { code: "E2E", name: "End-to-end workflows", match: /\.spec\.ts$/, scope: "e2e" },
   { code: "OTHER", name: "Other", match: /./ },
