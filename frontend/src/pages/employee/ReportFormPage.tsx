@@ -60,14 +60,15 @@ function ReportForm({ type, report }: { type: ReportType; report?: Report }) {
   const [error, setError] = useState("");
   const { register, handleSubmit, reset, getValues, setValue, watch, setError: setFieldError, formState: { errors, isSubmitting, isDirty, dirtyFields } } = useForm<FormValues>({ resolver: zodResolver(reportSchema) });
 
-  // AI pre-fill (new reports only): suggest Category + Description from the first photo.
+  // AI pre-fill (new reports only): fill name, category, description, color, brand and visible text from the first photo.
   const getField = useCallback((f: SuggestableField) => getValues(f), [getValues]);
   const setField = useCallback((f: SuggestableField, v: string) => setValue(f, v, { shouldDirty: true, shouldValidate: v !== "" }), [setValue]);
   const ai = usePhotoSuggestions({ enabled: !report, photo: files[0], get: getField, set: setField });
   const [categoryValue, descriptionValue] = watch(["categoryId", "description"]);
   // "Is it one of these?" – new lost reports only.
   const checkFound = lost && !report;
-  const [dName, dLocation, dDate, dBrand, dColor] = watch(["name", "locationId", "eventDate", "brand", "color"]);
+  const [dName, dLocation, dDate, dBrand, dColor, marksValue] = watch(["name", "locationId", "eventDate", "brand", "color", "identifyingMarks"]);
+  const aiTag = (field: SuggestableField, current: string | undefined) => (ai.isSuggested(field, current) ? <AiSuggestedTag onUndo={() => ai.undo(field)} /> : undefined);
 
   useEffect(() => {
     if (report) {
@@ -105,27 +106,27 @@ function ReportForm({ type, report }: { type: ReportType; report?: Report }) {
       <form onSubmit={onSubmit} className="card-pad" noValidate>
         <div className="grid gap-8 lg:grid-cols-2">
           <div className="space-y-5">
-            <Field label="Photo" htmlFor="photo" hint={ai.available ? "Optional. Add a photo first and we'll suggest the category and description for you." : "Optional. A clear photo improves matching."}>
+            <Field label="Photo" htmlFor="photo" hint={ai.available ? "Optional. Add a photo first and we'll fill in the details for you – you can change anything." : "Optional. A clear photo improves matching."}>
               <FileUpload files={files} onChange={setFiles} config={IMAGE_UPLOAD} existing={existingImages} onRemoveExisting={report ? (rid) => setRemoved((r) => [...r, rid]) : undefined} />
-              <PhotoAnalysisStatus state={ai.state} />
+              <PhotoAnalysisStatus state={ai.state} filled={ai.filledLabels} onUndoAll={ai.undoAll} />
             </Field>
-            <Field label="Item name" htmlFor="name" required error={errors.name?.message}>
+            <Field label="Item name" htmlFor="name" required error={errors.name?.message} aside={aiTag("name", dName)}>
               <TextInput id="name" placeholder={lost ? "e.g. Wireless Headphones" : "e.g. Water Bottle"} invalid={!!errors.name} {...register("name")} />
             </Field>
             <Field label="Category" htmlFor="categoryId" required error={errors.categoryId?.message}
-              aside={ai.isSuggested("categoryId", categoryValue) ? <AiSuggestedTag onUndo={() => ai.undo("categoryId")} /> : undefined}>
+              aside={aiTag("categoryId", categoryValue)}>
               <Select id="categoryId" invalid={!!errors.categoryId} {...register("categoryId")} defaultValue="">
                 <option value="" disabled>Select category</option>
                 {categories.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
             </Field>
             <Field label="Description" htmlFor="description" required error={errors.description?.message} hint="Size, material, contents – anything that helps identify it."
-              aside={ai.isSuggested("description", descriptionValue) ? <AiSuggestedTag onUndo={() => ai.undo("description")} /> : undefined}>
+              aside={aiTag("description", descriptionValue)}>
               <TextArea id="description" placeholder="Add more details…" invalid={!!errors.description} {...register("description")} />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Brand" htmlFor="brand" error={errors.brand?.message}><TextInput id="brand" placeholder="e.g. Sony" {...register("brand")} /></Field>
-              <Field label="Color" htmlFor="color" error={errors.color?.message}><TextInput id="color" placeholder="e.g. Navy blue" {...register("color")} /></Field>
+              <Field label="Brand" htmlFor="brand" error={errors.brand?.message} aside={aiTag("brand", dBrand)}><TextInput id="brand" placeholder="e.g. Sony" {...register("brand")} /></Field>
+              <Field label="Color" htmlFor="color" error={errors.color?.message} aside={aiTag("color", dColor)}><TextInput id="color" placeholder="e.g. Navy blue" {...register("color")} /></Field>
             </div>
           </div>
           <div className="space-y-5">
@@ -144,7 +145,7 @@ function ReportForm({ type, report }: { type: ReportType; report?: Report }) {
                 <TextInput id="approximateTime" type="time" {...register("approximateTime")} />
               </Field>
             </div>
-            <Field label="Identifying marks" htmlFor="identifyingMarks" error={errors.identifyingMarks?.message}
+            <Field label="Identifying marks" htmlFor="identifyingMarks" error={errors.identifyingMarks?.message} aside={aiTag("identifyingMarks", marksValue)}
               hint={lost ? "Serial number, stickers, scratches, engravings. Helps verify ownership." : "Visible marks. These are hidden from other employees so real owners can prove ownership."}>
               <TextArea id="identifyingMarks" className="min-h-[80px]" placeholder="e.g. Serial number, color marks…" {...register("identifyingMarks")} />
             </Field>

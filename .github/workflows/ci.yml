@@ -19,6 +19,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write # to save the test report on the test-reports branch
     services:
       postgres:
         image: postgres:17
@@ -55,6 +57,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: AI service unit tests (model-free)
+        run: |
+          python3 -m pip install --quiet fastapi pillow httpx
+          cd ai-service && python3 -m unittest discover -s tests -t . -v
+
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 
@@ -74,3 +81,28 @@ jobs:
             test-reports/ci
             playwright-report
           retention-days: 14
+
+      # Every push to main saves its report on the `test-reports` branch, so it can be read on GitHub at any time.
+      - name: Save report to the test-reports branch
+        if: always() && github.event_name == 'push' && hashFiles('test-reports/ci/results.json') != ''
+        env:
+          COMMIT_SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          export COMMIT_SUBJECT="$(printf '%s' "$COMMIT_SUBJECT" | head -n1)"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin test-reports 2>/dev/null; then
+            git worktree add -B test-reports ../reports-branch FETCH_HEAD
+          else
+            git worktree add --detach ../reports-branch
+            git -C ../reports-branch checkout --orphan test-reports
+            git -C ../reports-branch rm -rf --quiet .
+          fi
+          message="$(node tools/test-agent/publish-branch.mjs test-reports/ci ../reports-branch)"
+          git -C ../reports-branch add -A
+          git -C ../reports-branch commit --quiet -m "$message" || { echo "Nothing to save"; exit 0; }
+          for attempt in 1 2 3; do
+            git -C ../reports-branch push origin test-reports && exit 0
+            git -C ../reports-branch pull --rebase --quiet origin test-reports || true
+          done
+          exit 1

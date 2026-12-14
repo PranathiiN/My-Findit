@@ -83,14 +83,66 @@ export async function embedTexts<K extends string>(prompts: Record<K, string>): 
 
 /** Only pre-select a category when CLIP puts at least this much probability on it (11/14 correct in calibration). */
 export const MIN_CATEGORY_CONFIDENCE = 0.5;
-/** Photo descriptions take ~5 s on a laptop CPU; allow for a cold model. */
-const ANALYZE_TIMEOUT_MS = 30_000;
+/**
+ * Item name / colour: CLIP zero-shot over ~50 item types / 16 colours. A suggestion is made only when the top answer
+ * is reasonably sure AND clearly ahead of the runner-up, so near ties (navy vs black) leave the field empty.
+ * Starting values – retune on real office photos like MIN_CATEGORY_CONFIDENCE.
+ */
+export const MIN_ITEM_CONFIDENCE = 0.4;
+export const MIN_COLOR_CONFIDENCE = 0.35;
+export const MIN_MARGIN = 0.1;
+/** Description + OCR take ~8–10 s on a laptop CPU; allow for a cold model. */
+const ANALYZE_TIMEOUT_MS = 45_000;
 
 export type PhotoSuggestions = {
   available: boolean;
   category: { id: string; name: string; confidence: number } | null;
   description: string | null;
+  name: { value: string; confidence: number } | null;
+  color: { value: string; confidence: number } | null;
+  /** From text printed on the item (most reliable) or named in the photo description. */
+  brand: { value: string; source: "text" | "caption" } | null;
+  /** Other printed text, e.g. 'Visible text: "AK-2024"'. */
+  identifyingMarks: string | null;
 };
+
+type Label = { label: string; score: number; runnerUp?: number } | null | undefined;
+type AnalyzeResult = {
+  categories?: { id: string; score: number }[];
+  description?: string | null;
+  item?: Label;
+  color?: Label;
+  brand?: { name: string; source: "text" | "caption" } | null;
+  visibleText?: string | null;
+};
+
+/** Trim, collapse whitespace, drop control characters and cap the length to what the form accepts. */
+// eslint-disable-next-line no-control-regex -- stripping control characters is the point
+const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+function confident(l: Label, min: number, max: number) {
+  if (!l || typeof l.score !== "number" || l.score < min || l.score - (l.runnerUp ?? 0) < MIN_MARGIN) return null;
+  const value = clean(l.label, max);
+  return value ? { value, confidence: Math.round(l.score * 100) / 100 } : null;
+}
+
+/** Turn the AI service's raw answer into form suggestions (thresholds, sanitising). Pure – unit tested. */
+export function toSuggestions(result: AnalyzeResult, categories: { id: string; name: string }[]): PhotoSuggestions {
+  const top = result.categories?.[0];
+  const match = top && top.score >= MIN_CATEGORY_CONFIDENCE ? categories.find((c) => c.id === top.id) : undefined;
+  const description = clean(result.description, 2000);
+  const brand = result.brand ? clean(result.brand.name, 80) : "";
+  const marks = clean(result.visibleText, 500);
+  return {
+    available: true,
+    category: match ? { id: match.id, name: match.name, confidence: Math.round(top!.score * 100) / 100 } : null,
+    description: description.length >= 10 ? description : null,
+    name: confident(result.item, MIN_ITEM_CONFIDENCE, 120),
+    color: confident(result.color, MIN_COLOR_CONFIDENCE, 60),
+    brand: brand ? { value: brand, source: result.brand!.source === "text" ? "text" : "caption" } : null,
+    identifyingMarks: marks.length >= 5 ? marks : null,
+  };
+}
 
 /** "Phones, laptops and headphones" -> ["Phones", "laptops", "headphones"] */
 export function categoryTerms(c: { name: string; description: string | null }): string[] {
@@ -99,11 +151,12 @@ export function categoryTerms(c: { name: string; description: string | null }): 
 }
 
 /**
- * Suggest a category and a description for a report from one photo (in memory; never stored).
+ * Suggest form values for a report from one photo (in memory; never stored): category, description, item name,
+ * colour, brand and visible text.
  * Never throws for AI problems – returns `available: false` so the form simply stays as it is.
  */
 export async function suggestFromPhoto(image: Buffer): Promise<PhotoSuggestions> {
-  const none: PhotoSuggestions = { available: false, category: null, description: null };
+  const none: PhotoSuggestions = { available: false, category: null, description: null, name: null, color: null, brand: null, identifyingMarks: null };
   if (!env.AI_ENABLED) return none;
   const status = await getAiStatus();
   if (!status.reachable) return none;
@@ -111,19 +164,17 @@ export async function suggestFromPhoto(image: Buffer): Promise<PhotoSuggestions>
   // "Other" is a fallback the user picks deliberately – it is never suggested.
   const categories = (await prisma.category.findMany({ where: { isActive: true } })).filter((c) => !/^other$/i.test(c.name.trim()));
   try {
-    const result = await call<{ categories: { id: string; score: number }[]; description: string | null }>(
+    const result = await call<AnalyzeResult>(
       "/analyze",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image_base64: image.toString("base64"), categories: categories.map((c) => ({ id: c.id, terms: categoryTerms(c) })), describe: true }),
+        // fields: also item name, colour, brand and visible text (an older AI service ignores it and omits them).
+        body: JSON.stringify({ image_base64: image.toString("base64"), categories: categories.map((c) => ({ id: c.id, terms: categoryTerms(c) })), describe: true, fields: true }),
       },
       ANALYZE_TIMEOUT_MS,
     );
-    const top = result.categories?.[0];
-    const match = top && top.score >= MIN_CATEGORY_CONFIDENCE ? categories.find((c) => c.id === top.id) : undefined;
-    const description = typeof result.description === "string" && result.description.trim().length >= 10 ? result.description.trim().slice(0, 2000) : null;
-    return { available: true, category: match ? { id: match.id, name: match.name, confidence: Math.round(top!.score * 100) / 100 } : null, description };
+    return toSuggestions(result, categories);
   } catch (error) {
     logger.warn("AI photo analysis failed; the form is left for the user to fill in", { error: (error as Error).message });
     return none;

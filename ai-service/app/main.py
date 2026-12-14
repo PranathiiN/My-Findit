@@ -25,6 +25,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from .form_fill import COLORS, color_prompts, find_brand, item_prompts, top_label, visible_text_marks
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("findit-ai")
 
@@ -44,6 +46,8 @@ if not ALLOW_DOWNLOAD:
 # Optional photo-to-text model used to pre-fill the Description on the report forms (MIT licence).
 CAPTION_MODEL = os.getenv("FINDIT_AI_CAPTION_MODEL", "florence-community/Florence-2-base")
 CAPTION_ENABLED = os.getenv("FINDIT_AI_CAPTION_ENABLED", "true").lower() == "true"
+# Read printed text (brand names, initials, serial numbers) with the same Florence-2 model. Adds ~2–4 s on CPU.
+OCR_ENABLED = os.getenv("FINDIT_AI_OCR_ENABLED", "true").lower() == "true"
 
 _state: dict[str, Any] = {"model": None, "preprocess": None, "torch": None, "error": None}
 _caption: dict[str, Any] = {"model": None, "processor": None, "error": None if CAPTION_ENABLED else "disabled"}
@@ -95,7 +99,7 @@ def _load_all() -> None:
     _load_caption_model()
 
 
-app = FastAPI(title="FindIt local AI service", version="1.1.0", docs_url="/docs")
+app = FastAPI(title="FindIt local AI service", version="1.2.0", docs_url="/docs")
 
 
 @app.on_event("startup")
@@ -117,6 +121,7 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok", "embeddings": ready, "text": ready, "model": f"{MODEL_NAME}/{PRETRAINED}" if ready else None, "error": _state["error"],
         "caption": _caption["model"] is not None, "captionModel": CAPTION_MODEL if _caption["model"] is not None else None, "captionError": _caption["error"],
+        "ocr": OCR_ENABLED and _caption["model"] is not None,
     }
 
 
@@ -176,6 +181,9 @@ class AnalyzeRequest(BaseModel):
     image_base64: str
     categories: list[CategoryOption] = Field(default_factory=list, max_length=100)
     describe: bool = True
+    # Also suggest item name, colour, brand and visible text (form auto-fill). Off by default so older backends
+    # that don't use these fields don't pay for the extra model passes.
+    fields: bool = False
 
 
 _FILLER = re.compile(r"^(the|this) (image|picture|photo)( is a [^.]*? of| shows| features| depicts| contains)\s+", re.I)
@@ -191,7 +199,16 @@ def _tidy_caption(text: str, max_sentences: int = 2) -> str:
     return out[:1].upper() + out[1:]
 
 
-def _classify(image, categories: list[CategoryOption]) -> list[dict[str, Any]]:
+def _zero_shot(features, prompts: list[str]) -> list[float]:
+    """Softmax over CLIP text prompts for one image's features."""
+    torch = _state["torch"]
+    with torch.no_grad():
+        text = _state["model"].encode_text(_state["tokenizer"](prompts))
+        text = text / text.norm(dim=-1, keepdim=True)
+        return (100.0 * features @ text.T).softmax(dim=-1)[0].tolist()
+
+
+def _classify(image, categories: list[CategoryOption], features=None) -> list[dict[str, Any]]:
     """Zero-shot CLIP: probability mass per category over all of its example-item prompts."""
     torch = _state["torch"]
     prompts, owners = [], []
@@ -203,38 +220,75 @@ def _classify(image, categories: list[CategoryOption]) -> list[dict[str, Any]]:
                 owners.append(c.id)
     if not prompts:
         return []
-    with torch.no_grad():
-        text = _state["model"].encode_text(_state["tokenizer"](prompts))
-        text = text / text.norm(dim=-1, keepdim=True)
-        probs = (100.0 * _image_features(image) @ text.T).softmax(dim=-1)[0].tolist()
+    probs = _zero_shot(_image_features(image) if features is None else features, prompts)
     totals: dict[str, float] = {}
     for p, owner in zip(probs, owners):
         totals[owner] = totals.get(owner, 0.0) + p
     return sorted(({"id": k, "score": round(v, 4)} for k, v in totals.items()), key=lambda x: -x["score"])
 
 
-def _describe(image) -> str | None:
+def _florence(image, task: str, max_new_tokens: int) -> str | None:
+    """Run one Florence-2 task ('<DETAILED_CAPTION>', '<OCR>', …) and return the decoded text."""
     if _caption["model"] is None:
         return None
     torch = _state["torch"] or __import__("torch")
     processor, model = _caption["processor"], _caption["model"]
-    inputs = processor(text="<DETAILED_CAPTION>", images=image, return_tensors="pt")
+    inputs = processor(text=task, images=image, return_tensors="pt")
     with torch.no_grad():
-        ids = model.generate(input_ids=inputs["input_ids"], pixel_values=inputs["pixel_values"], max_new_tokens=60, num_beams=1, do_sample=False)
-    caption = _tidy_caption(processor.batch_decode(ids, skip_special_tokens=True)[0])
+        ids = model.generate(input_ids=inputs["input_ids"], pixel_values=inputs["pixel_values"], max_new_tokens=max_new_tokens, num_beams=1, do_sample=False)
+    return processor.batch_decode(ids, skip_special_tokens=True)[0]
+
+
+def _describe(image) -> str | None:
+    raw = _florence(image, "<DETAILED_CAPTION>", 60)
+    caption = _tidy_caption(raw) if raw else ""
     return caption or None
+
+
+def _read_text(image) -> str | None:
+    """Printed text on the item (OCR). None when disabled or unavailable."""
+    if not OCR_ENABLED:
+        return None
+    try:
+        return _florence(image, "<OCR>", 40)
+    except Exception as exc:  # noqa: BLE001 – OCR is a bonus; never fail the request for it
+        log.warning("OCR failed: %s", exc)
+        return None
+
+
+def _form_fields(image, features, caption: str | None) -> dict[str, Any]:
+    """Item name + colour (CLIP zero-shot), brand + visible text (Florence-2 OCR, caption as brand fallback)."""
+    prompts, owners = item_prompts()
+    item = top_label(_zero_shot(features, prompts), owners)
+    noun = item["label"] if item and item["score"] >= 0.4 else None  # judge the colour of *the item* when we know it
+    color = top_label(_zero_shot(features, color_prompts(noun)), COLORS)
+    ocr = _read_text(image)
+    brand = find_brand(ocr, caption)
+    return {
+        "item": item,
+        "color": color,
+        "brand": brand,
+        "visibleText": visible_text_marks(ocr, brand["name"] if brand else None),
+    }
 
 
 @app.post("/analyze")
 def analyze(req: AnalyzeRequest) -> dict[str, Any]:
-    """Suggestions for the report form: category scores (CLIP) and a short description (Florence-2).
+    """Suggestions for the report form: category scores (CLIP) and a short description (Florence-2); with
+    `fields`, also item name + colour (CLIP), brand + visible text (Florence-2 OCR, caption as brand fallback).
     The image is processed in memory only and never stored."""
     if _state["model"] is None:
         raise HTTPException(status_code=503, detail="Embedding model not available")
     image = _decode_image(req.image_base64)
-    return {
+    features = _image_features(image)
+    # The caption doubles as a brand hint, so compute it whenever either is wanted.
+    description = _describe(image) if (req.describe or req.fields) else None
+    out: dict[str, Any] = {
         "model": f"{MODEL_NAME}/{PRETRAINED}",
         "captionModel": CAPTION_MODEL if _caption["model"] is not None else None,
-        "categories": _classify(image, req.categories),
-        "description": _describe(image) if req.describe else None,
+        "categories": _classify(image, req.categories, features),
+        "description": description if req.describe else None,
     }
+    if req.fields:
+        out.update(_form_fields(image, features, description))
+    return out

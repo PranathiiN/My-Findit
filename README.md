@@ -97,6 +97,8 @@ Keep `npm run db` running so the database stages can run.
 
 **CI:** `.github/workflows/ci.yml` runs lint and the full test agent (including E2E) against PostgreSQL 17 on every
 push to `main` and every pull request; the report is attached to the run and shown in the job summary.
+Every push to `main` also saves its report on the **`test-reports` branch** – open that branch on GitHub to see every
+run (newest first) with the full test-case report, an Excel (CSV) copy and a link to the CI logs.
 Prettier is configured but the codebase has not been reformatted yet; do that once as a formatting-only commit
 (`npm run format`) before adding `npm run format:check` to CI.
 
@@ -154,9 +156,11 @@ and `npm run dev:app` (skip `npm run db`).
 
 Uses free, open-source models running locally on CPU (no paid API; photos never leave the machine):
 - **CLIP ViT-B-32** (OpenAI, MIT) – matching: photo↔photo and, when only one report has a photo, description↔photo.
-  Also pre-selects the **Category** when a photo is added on Report Lost / Report Found.
-- **Florence-2-base** (Microsoft, MIT) – writes a suggested **Description** from the photo (~5 s).
-  Suggestions only fill empty fields, are tagged "AI suggested" and can be undone or edited.
+  Also fills in the **Item name**, **Category** and **Color** when a photo is added on Report Lost / Report Found.
+- **Florence-2-base** (Microsoft, MIT) – writes a suggested **Description** and reads printed text: a known **Brand**
+  (e.g. "MILTON", "iPhone" → Apple) and other text such as initials or serial numbers (→ **Identifying marks**). ~8–10 s.
+  Suggestions only fill empty fields, are tagged "AI suggested", and can be undone one by one, with **Undo all**, or edited.
+  Date, time and location are never suggested.
 
 1. One-time setup: see `ai-service/README.md` (Python venv, CPU PyTorch, ~1.1 GB of model weights).
 2. `npm run ai` (separate terminal) – starts the service on `127.0.0.1:8001`.

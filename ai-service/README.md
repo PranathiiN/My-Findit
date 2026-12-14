@@ -29,6 +29,13 @@ downscaled copy here (in memory only – never stored) and gets back:
   two sentences. ~4.5–5 s per photo on a laptop CPU. It can mention brands it recognises (e.g. "Bose", "BMW") and
   sometimes describes the background, so users are asked to check it.
 
+- **Item name / Color** (`fields: true`) – CLIP zero-shot over ~50 office item types and 16 colours
+  (`app/form_fill.py`); suggested only when the top answer is ≥ 40% / 35% likely *and* 10 points ahead of the runner-up.
+- **Brand / visible text** (`fields: true`) – Florence-2 `<OCR>` reads printed text; known brands are matched from it
+  (or, failing that, from the description), and any other text becomes an Identifying-marks suggestion.
+  Set `FINDIT_AI_OCR_ENABLED=false` to skip OCR (saves ~2–4 s).
+- Tests: `python -m unittest discover -s tests` (model-free; the `/analyze` wiring test runs when FastAPI is installed).
+
 Suggestions only fill **empty** fields, are tagged "AI suggested", and can be undone or edited. If the photo is removed
 or replaced, suggestions the user has not changed are withdrawn (a replacement photo is analysed afresh).
 Set `FINDIT_AI_CAPTION_ENABLED=false` to turn the description model off (category suggestions keep working).

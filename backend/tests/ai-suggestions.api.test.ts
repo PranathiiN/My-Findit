@@ -6,7 +6,7 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { env } from "../src/config/env.js";
 import { prisma } from "../src/config/prisma.js";
-import { categoryTerms, getAiStatus } from "../src/services/ai.service.js";
+import { categoryTerms, getAiStatus, toSuggestions } from "../src/services/ai.service.js";
 import { uploadRoot } from "../src/services/storage.service.js";
 import { agentFor, app, createUser, pngBuffer, resetDb, seedCatalog } from "./helpers.js";
 
@@ -16,7 +16,8 @@ import { agentFor, app, createUser, pngBuffer, resetDb, seedCatalog } from "./he
  */
 let cat: Awaited<ReturnType<typeof seedCatalog>>;
 const original = { enabled: env.AI_ENABLED, url: env.AI_SERVICE_URL };
-type AnalyzeBody = { image_base64: string; categories: { id: string; terms: string[] }[]; describe: boolean };
+type AnalyzeBody = { image_base64: string; categories: { id: string; terms: string[] }[]; describe: boolean; fields?: boolean };
+const NO_FIELDS = { name: null, color: null, brand: null, identifyingMarks: null };
 
 beforeEach(async () => {
   await resetDb();
@@ -72,7 +73,9 @@ describe("AI photo suggestions for the report form", () => {
         available: true,
         category: { id: cat.electronics.id, name: "Electronics", confidence: 0.93 },
         description: "A pair of black over-ear headphones on a desk.",
+        ...NO_FIELDS, // this fake service is an "older" one that returns no item/colour/brand fields
       });
+      expect(ai.seen[0].fields).toBe(true); // …but they are always asked for
       // Example items from the category description are sent as extra prompts; "Other" is never suggested.
       const sent = ai.seen[0].categories;
       expect(sent.find((c) => c.id === cat.electronics.id)?.terms).toEqual(["Electronics", "Phones", "laptops", "headphones"]);
@@ -90,7 +93,7 @@ describe("AI photo suggestions for the report form", () => {
     try {
       const agent = await agentFor(await createUser());
       const res = await agent.post("/api/ai/photo-suggestions").attach("image", await pngBuffer(), "x.png");
-      expect(res.body.data).toEqual({ available: true, category: null, description: null });
+      expect(res.body.data).toEqual({ available: true, category: null, description: null, ...NO_FIELDS });
     } finally {
       ai.close();
     }
@@ -125,6 +128,47 @@ describe("AI photo suggestions for the report form", () => {
     } finally {
       ai.close();
     }
+  });
+
+  it("auto-fills item name, colour, brand and visible text from the photo", async () => {
+    const ai = await fakeAi(() => ({
+      categories: [{ id: cat.bottles.id, score: 0.88 }],
+      description: "A blue steel water bottle with a bamboo lid.",
+      item: { label: "Water bottle", score: 0.81, runnerUp: 0.07 },
+      color: { label: "Blue", score: 0.62, runnerUp: 0.21 },
+      brand: { name: "Milton", source: "text" },
+      visibleText: 'Visible text: "AK-2024"',
+    }));
+    try {
+      const agent = await agentFor(await createUser());
+      const res = await agent.post("/api/ai/photo-suggestions").attach("image", await pngBuffer("#1769d2", 96), "bottle.png");
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        name: { value: "Water bottle", confidence: 0.81 },
+        color: { value: "Blue", confidence: 0.62 },
+        brand: { value: "Milton", source: "text" },
+        identifyingMarks: 'Visible text: "AK-2024"',
+      });
+    } finally {
+      ai.close();
+    }
+  });
+
+  it("leaves name and colour empty when the model is unsure or two answers are too close", () => {
+    const s = toSuggestions({ item: { label: "Bag", score: 0.32, runnerUp: 0.2 }, color: { label: "Black", score: 0.46, runnerUp: 0.41 } }, []);
+    expect(s.name).toBeNull();
+    expect(s.color).toBeNull();
+    const ok = toSuggestions({ item: { label: "Bag", score: 0.7, runnerUp: 0.1 }, color: { label: "Black", score: 0.5, runnerUp: 0.2 } }, []);
+    expect(ok.name?.value).toBe("Bag");
+    expect(ok.color?.value).toBe("Black");
+  });
+
+  it("sanitises what the model returns", () => {
+    const s = toSuggestions({ item: { label: "  Water\u0007 bottle\n", score: 0.9 }, brand: { name: "  ", source: "text" }, visibleText: "ab", description: "x".repeat(3000) }, []);
+    expect(s.name?.value).toBe("Water bottle");
+    expect(s.brand).toBeNull();
+    expect(s.identifyingMarks).toBeNull();
+    expect(s.description).toHaveLength(2000);
   });
 
   it("builds category prompts from the name and example items", () => {
