@@ -1,5 +1,23 @@
 [
   {
+    "id": "2026-12-14_0653_807230b",
+    "at": "2026-12-14T06:53:04.183Z",
+    "verdict": "PASS",
+    "totals": {
+      "total": 162,
+      "passed": 162
+    },
+    "durationMs": 73236,
+    "email": {
+      "passed": 11,
+      "total": 11
+    },
+    "sha": "807230b2270c5346695980eb0c7be40337e48355",
+    "subject": "Test reports: separate Email notifications section; per-feature summary and email column on the test-reports branch",
+    "branch": "main",
+    "ciUrl": "https://github.com/PranathiiN/My-Findit/actions/runs/49230305257"
+  },
+  {
     "id": "2026-12-14_0641_c9d77ff",
     "at": "2026-12-14T06:41:07.473Z",
     "verdict": "PASS",
